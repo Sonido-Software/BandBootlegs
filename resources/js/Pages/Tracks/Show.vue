@@ -12,6 +12,7 @@ import Dialog from 'primevue/dialog';
 import InputText from 'primevue/inputtext';
 import Menu from 'primevue/menu';
 import WaveSurfer from 'wavesurfer.js';
+import { MultitrackPlayer, isMultitrackDecodeSupported } from '@/lib/multitrackPlayer.js';
 
 const props = defineProps({
     track: { type: Object, required: true },
@@ -96,18 +97,32 @@ const newTemplateName = ref('');
 
 let ws = null;
 let audioCtx = null;
-// One <audio> per channel — each plays a mono Opus stream and feeds its own
-// Web Audio lane. Element 0 is the playhead: wavesurfer drives it directly,
-// and its play/pause/seek events broadcast to the other N-1 elements so they
-// stay aligned. A drift watchdog catches any divergence that creeps in over
-// long playback (the /sync-test page measured this at <1 ms in practice).
+// Normal path: MultitrackPlayer decodes every channel itself and schedules
+// them on one audio clock, so channels are sample-aligned (see
+// lib/multitrackPlayer.js). wavesurfer drives it as if it were a media element.
+let player = null;
+// Fallback where WebCodecs can't decode Opus: one <audio> per channel, each
+// feeding its own Web Audio lane. Element 0 is the playhead: wavesurfer drives
+// it directly, and its play/pause/seek events broadcast to the other N-1
+// elements, with a drift watchdog nudging stragglers back. Only holds the
+// channels to ~15 ms, since each element buffers its output separately.
 let audioEls = [];
 let gainNodes = [];
 let panners = [];
 let pollTimer = null;
 let syncWatchdog = null;
-const SYNC_THRESHOLD_SECONDS = 0.05; // 50 ms; anything beyond is audible.
+// Hysteresis: start correcting a follower past 15 ms (mics on one source
+// audibly flam well before 50 ms), then keep slewing until it's within 3 ms,
+// so a correction never parks a channel just under the trigger.
+const SYNC_START_SECONDS = 0.015;
+const SYNC_DONE_SECONDS = 0.003;
 const SYNC_INTERVAL_MS = 200;
+// Right after a play or seek the followers re-buffer and start late. The user
+// just caused a gap anyway, so snap them during this window instead of
+// slewing for seconds.
+const SETTLE_MS = 1500;
+let settleUntil = 0;
+const slewing = new Set();
 // Beyond this a follower has stalled or jumped, not merely drifted — slewing
 // would take too long, so we snap once. Below it we correct with a gentle,
 // pitch-preserved playbackRate nudge instead of a seek (a seek re-buffers and
@@ -147,15 +162,17 @@ const cssVar = (name, fallback) => {
     return v || fallback;
 };
 
-// Build one Web Audio lane per <audio> element: source → gain → panner →
+// Build one Web Audio lane per channel: source → gain → panner →
 // destination, plus an analyser tap on the gain output for the peak meter.
 // Every channel is already mono (it has its own Opus file), so no
 // ChannelSplitter is needed — N independent sources sum at the destination.
+// The source is the decoded player's per-channel output, or (fallback) a
+// MediaElementSource for that channel's <audio>.
 //
 // Routing CORS-tainted media elements through Web Audio would silently mute
 // them, so we skip the graph entirely if the source can't be read off-origin
 // and let each element play "raw" without per-channel control.
-const setupMixer = (audioElsLocal, channels, corsOk) => {
+const setupMixer = (makeSource, channels, corsOk) => {
     const Ctx = window.AudioContext || window.webkitAudioContext;
 
     if (!Ctx || channels < 1 || !corsOk) {
@@ -164,10 +181,10 @@ const setupMixer = (audioElsLocal, channels, corsOk) => {
     }
 
     try {
-        audioCtx = new Ctx();
+        audioCtx ??= new Ctx();
 
         for (let i = 0; i < channels; i++) {
-            const source = audioCtx.createMediaElementSource(audioElsLocal[i]);
+            const source = makeSource(i);
 
             const gain = audioCtx.createGain();
             gain.gain.value = 1;
@@ -756,6 +773,7 @@ const loadPeaks = async () => {
 };
 
 let initStarted = false;
+let unmounted = false;
 
 const initWaveform = async () => {
     if (initStarted || !waveformEl.value) return;
@@ -768,16 +786,104 @@ const initWaveform = async () => {
         return;
     }
 
-    // Pull peaks for every channel in parallel with the CORS probe. The probe
-    // gates whether we can route audio through Web Audio at all (a tainted
-    // MediaElementSource silently mutes).
-    const [corsOk, envelopes] = await Promise.all([
+    // Pull peaks for every channel in parallel with the CORS probe and the
+    // decoded player's first fetch. The probe gates whether the fallback can
+    // route audio through Web Audio at all (a tainted MediaElementSource
+    // silently mutes).
+    const [corsOk, envelopes, decoded] = await Promise.all([
         streamReachable(),
         loadPeaks(),
+        loadDecodedPlayer(channelMeta),
     ]);
 
+    if (unmounted) {
+        decoded?.destroy();
+        decoded?.ctx.close();
+        return;
+    }
     peaksChannels.value = envelopes;
+    player = decoded;
+    if (!player) createFallbackElements(channelMeta, corsOk);
 
+    ws = WaveSurfer.create({
+        container: waveformEl.value,
+        media: player ?? audioEls[0],
+        peaks: peaksChannels.value,
+        duration: props.track.duration_seconds ?? undefined,
+        splitChannels: channels > 1 ? Array.from({ length: channels }, () => ({})) : undefined,
+        height: waveformHeight(channels, waveformExpanded.value),
+        waveColor: cssVar('--p-primary-200', '#c7d2fe'),
+        progressColor: cssVar('--p-primary-color', '#6366f1'),
+        cursorColor: cssVar('--p-text-color', '#1f2937'),
+        cursorWidth: 2,
+        barWidth: 2,
+        barGap: 1,
+        barRadius: 2,
+        normalize: false,
+    });
+
+    if (player) {
+        setupMixer((i) => player.outputs[i], channels, true);
+        audioReady.value = true; // load() resolved: the opening is decoded
+    } else {
+        setupMixer((i) => audioCtx.createMediaElementSource(audioEls[i]), channels, corsOk);
+        bindChannelSync();
+        audioEls[0].addEventListener('canplay', () => { audioReady.value = true; });
+    }
+
+    ws.on('ready', () => { isReady.value = true; });
+    ws.on('play', () => {
+        isPlaying.value = true;
+        audioCtx?.resume();
+        startMeters();
+    });
+    ws.on('pause', () => { isPlaying.value = false; stopMeters(); });
+    ws.on('finish', () => { isPlaying.value = false; stopMeters(); });
+    ws.on('timeupdate', (t) => { currentTime.value = t; });
+    ws.on('error', (e) => { loadError.value = e?.message || String(e); });
+    ws.on('ready', () => {
+        observeControlsVisibility();
+    });
+};
+
+// Build the sample-locked player, or null when this browser can't decode Opus
+// or the streams can't be range-fetched and parsed, in which case the caller
+// falls back to <audio> elements. Owns creating the AudioContext, at Opus's
+// native 48 kHz so decoded blocks play without per-block resampling.
+const loadDecodedPlayer = async (channelMeta) => {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx || !(await isMultitrackDecodeSupported())) return null;
+
+    let ctx;
+    try {
+        ctx = new Ctx({ sampleRate: 48000 });
+    } catch {
+        ctx = new Ctx();
+    }
+    const candidate = new MultitrackPlayer({
+        ctx,
+        urls: channelMeta.map((c) => c.stream_url),
+        credentials: props.track.stream_cross_origin === 'anonymous' ? 'omit' : 'include',
+        duration: props.track.duration_seconds ?? undefined,
+    });
+    try {
+        await candidate.load();
+    } catch (e) {
+        console.warn('Falling back to <audio> playback:', e);
+        candidate.destroy();
+        ctx.close();
+        return null;
+    }
+    if (unmounted) {
+        candidate.destroy();
+        ctx.close();
+        return null;
+    }
+    audioCtx = ctx;
+    return candidate;
+};
+
+const createFallbackElements = (channelMeta, corsOk) => {
     // One <audio> per channel. Element 0 is the playhead — wavesurfer drives
     // it directly via the `media` option, and its play/pause/seeking events
     // are mirrored onto the rest in the watchdog setup below. All elements
@@ -798,42 +904,6 @@ const initWaveform = async () => {
         audio.src = channel.stream_url;
         return audio;
     });
-
-    ws = WaveSurfer.create({
-        container: waveformEl.value,
-        media: audioEls[0],
-        peaks: peaksChannels.value,
-        duration: props.track.duration_seconds ?? undefined,
-        splitChannels: channels > 1 ? Array.from({ length: channels }, () => ({})) : undefined,
-        height: waveformHeight(channels, waveformExpanded.value),
-        waveColor: cssVar('--p-primary-200', '#c7d2fe'),
-        progressColor: cssVar('--p-primary-color', '#6366f1'),
-        cursorColor: cssVar('--p-text-color', '#1f2937'),
-        cursorWidth: 2,
-        barWidth: 2,
-        barGap: 1,
-        barRadius: 2,
-        normalize: false,
-    });
-
-    setupMixer(audioEls, channels, corsOk);
-    bindChannelSync();
-
-    audioEls[0].addEventListener('canplay', () => { audioReady.value = true; });
-
-    ws.on('ready', () => { isReady.value = true; });
-    ws.on('play', () => {
-        isPlaying.value = true;
-        audioCtx?.resume();
-        startMeters();
-    });
-    ws.on('pause', () => { isPlaying.value = false; stopMeters(); });
-    ws.on('finish', () => { isPlaying.value = false; stopMeters(); });
-    ws.on('timeupdate', (t) => { currentTime.value = t; });
-    ws.on('error', (e) => { loadError.value = e?.message || String(e); });
-    ws.on('ready', () => {
-        observeControlsVisibility();
-    });
 };
 
 /**
@@ -848,8 +918,16 @@ const bindChannelSync = () => {
     const [primary, ...followers] = audioEls;
 
     primary.addEventListener('play', () => {
+        settleUntil = performance.now() + SETTLE_MS;
         for (const el of followers) {
-            try { el.currentTime = primary.currentTime; el.play().catch(() => {}); } catch {}
+            try {
+                // Only seek when actually apart: assigning currentTime always
+                // re-buffers, which made every follower start behind the primary.
+                if (Math.abs(el.currentTime - primary.currentTime) > SYNC_DONE_SECONDS) {
+                    el.currentTime = primary.currentTime;
+                }
+                el.play().catch(() => {});
+            } catch {}
         }
         if (!syncWatchdog) syncWatchdog = setInterval(driftCheck, SYNC_INTERVAL_MS);
     });
@@ -857,8 +935,11 @@ const bindChannelSync = () => {
         for (const el of followers) { try { el.pause(); } catch {} }
         clearInterval(syncWatchdog);
         syncWatchdog = null;
+        // Paused followers can stop a few ms apart; line them up for the next play.
+        for (const el of followers) { try { el.currentTime = primary.currentTime; } catch {} }
     });
     primary.addEventListener('seeking', () => {
+        settleUntil = performance.now() + SETTLE_MS;
         for (const el of followers) { try { el.currentTime = primary.currentTime; } catch {} }
     });
     primary.addEventListener('ratechange', () => {
@@ -875,25 +956,36 @@ const driftCheck = () => {
     const primary = audioEls[0];
     const ref = primary.currentTime;
     const base = primary.playbackRate || 1;
+    // While the primary itself is seeking or buffering its clock isn't a
+    // trustworthy reference; wait for it.
+    if (primary.seeking || primary.paused) return;
+    const settling = performance.now() < settleUntil;
     for (let i = 1; i < audioEls.length; i++) {
         const el = audioEls[i];
-        if (el.paused || el.ended) continue; // stopped followers are the event handlers' job
+        if (el.paused || el.ended || el.seeking) continue; // the event handlers own these
         const drift = el.currentTime - ref; // + = running ahead, − = lagging
         const ad = Math.abs(drift);
-        if (ad > HARD_RESYNC_SECONDS) {
-            // A stall or jump slipped through — a nudge can't close this in time.
+        if (ad > HARD_RESYNC_SECONDS || (settling && ad > SYNC_START_SECONDS)) {
+            // A stall or jump slipped through (or we're just after a play/seek):
+            // a nudge can't close this in time.
             try { el.currentTime = ref; } catch {}
             if (el.playbackRate !== base) el.playbackRate = base;
-        } else if (ad > SYNC_THRESHOLD_SECONDS) {
+            slewing.delete(i);
+        } else if (ad > SYNC_START_SECONDS || (slewing.has(i) && ad > SYNC_DONE_SECONDS)) {
             // Slew back gently: ahead → slow down, behind → speed up. With
             // preservesPitch on (set at creation) this time-stretches rather
             // than detuning, so it's inaudible — and unlike a seek it never
-            // re-buffers. Proportional to the gap, clamped to MAX_RATE_NUDGE.
-            const k = Math.min(MAX_RATE_NUDGE, ad);
+            // re-buffers. Proportional to the gap (closing ~40% of it per tick,
+            // so it can't overshoot), clamped to MAX_RATE_NUDGE.
+            const k = Math.min(MAX_RATE_NUDGE, ad * 2);
             const rate = drift > 0 ? base * (1 - k) : base * (1 + k);
-            if (Math.abs(el.playbackRate - rate) > 0.001) el.playbackRate = rate;
-        } else if (Math.abs(el.playbackRate - base) > 0.001) {
-            el.playbackRate = base; // back in sync — restore the user's chosen speed
+            if (Math.abs(el.playbackRate - rate) > 0.0005) el.playbackRate = rate;
+            slewing.add(i);
+        } else {
+            slewing.delete(i);
+            if (Math.abs(el.playbackRate - base) > 0.0005) {
+                el.playbackRate = base; // back in sync — restore the user's chosen speed
+            }
         }
     }
 };
@@ -1009,6 +1101,9 @@ onBeforeUnmount(() => {
     clearTimeout(mixStatusTimer);
     ws?.destroy();
     ws = null;
+    unmounted = true;
+    player?.destroy();
+    player = null;
     // Stop the follower elements explicitly — wavesurfer's destroy only pauses
     // its own media (element 0). Clear src so the browser releases the
     // underlying decoders.
