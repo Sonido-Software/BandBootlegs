@@ -1,11 +1,13 @@
 <script setup>
-import { ref, computed } from 'vue';
-import { Link, router, usePage } from '@inertiajs/vue3';
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue';
+import { Link, router, useForm, usePage } from '@inertiajs/vue3';
 import Menu from 'primevue/menu';
 import Button from 'primevue/button';
 import Avatar from 'primevue/avatar';
 import Popover from 'primevue/popover';
 import Drawer from 'primevue/drawer';
+import Dialog from 'primevue/dialog';
+import InputText from 'primevue/inputtext';
 import Breadcrumbs from '@/Components/Breadcrumbs.vue';
 import NewMenu from '@/Components/NewMenu.vue';
 import { runNewAction } from '@/lib/newActions';
@@ -33,18 +35,47 @@ const currentSection = computed(() => {
     if (route().current('events.*')) return 'events';
     if (route().current('collections.*')) return 'collections';
     if (route().current('tracks.*') || route().current('media.*')) return 'library';
-    if (route().current('profile.*')) return 'you';
+    if (route().current('profile.*') || route().current('bands.*')) return 'you';
     return null;
 });
 
 const backCrumb = computed(() => [...props.breadcrumbs].reverse().find((c) => c.href) ?? null);
 
+// --- Bands -------------------------------------------------------------------
+// Everything in the app belongs to the current band; switching reloads into it.
+const band = computed(() => page.props.auth.band);
+const bandMenu = ref(null);
+const bandItems = computed(() => [
+    ...(page.props.auth.bands ?? []).map((b) => ({
+        label: b.name,
+        icon: b.id === band.value?.id ? 'pi pi-check' : undefined,
+        command: () => b.id !== band.value?.id && router.post(route('bands.switch', b.id)),
+    })),
+    { separator: true },
+    { label: 'Band settings', icon: 'pi pi-cog', command: () => router.visit(route('bands.edit')) },
+    { label: 'New band…', icon: 'pi pi-plus', command: () => { newBandOpen.value = true; } },
+]);
+
+const newBandOpen = ref(false);
+const newBand = useForm({ name: '' });
+const createBand = () => newBand.post(route('bands.store'), {
+    onSuccess: () => { newBandOpen.value = false; newBand.reset(); },
+});
+
+// Phones have no room for the switcher in the top bar, so the "You" menu carries it.
+const phoneQuery = typeof window !== 'undefined' ? window.matchMedia('(max-width: 640px)') : null;
+const isPhone = ref(phoneQuery?.matches ?? false);
+const onPhoneChange = (e) => { isPhone.value = e.matches; };
+onMounted(() => phoneQuery?.addEventListener('change', onPhoneChange));
+onBeforeUnmount(() => phoneQuery?.removeEventListener('change', onPhoneChange));
+
 // --- User menu ---------------------------------------------------------------
 const userMenu = ref(null);
 const userMenuItems = computed(() => [
+    ...(isPhone.value ? [{ label: band.value?.name ?? 'Band', items: bandItems.value }, { separator: true }] : []),
     page.props.auth.publicPageUrl
         ? { label: 'Public page', icon: 'pi pi-globe', url: page.props.auth.publicPageUrl, target: '_blank' }
-        : { label: 'Public page', icon: 'pi pi-globe', command: () => router.visit(route('profile.edit') + '#public-page') },
+        : { label: 'Public page', icon: 'pi pi-globe', command: () => router.visit(route('bands.edit') + '#public-page') },
     { label: 'Profile', icon: 'pi pi-user', command: () => router.visit(route('profile.edit')) },
     { separator: true },
     { label: 'Log Out', icon: 'pi pi-sign-out', command: () => router.post(route('logout')) },
@@ -90,6 +121,18 @@ const onCreate = (kind) => {
                 <Link :href="route('events.index')" class="brand" :class="{ 'lg-only': backCrumb }">
                     <img class="brand-logo" src="/images/logo.png" alt="Band Bootlegs" />
                 </Link>
+
+                <Button
+                    text
+                    severity="secondary"
+                    class="band-button lg-only"
+                    aria-haspopup="true"
+                    aria-controls="band-menu"
+                    @click="(e) => bandMenu.toggle(e)"
+                >
+                    <span class="band-name">{{ band?.name }}</span>
+                    <i class="pi pi-chevron-down" />
+                </Button>
 
                 <nav class="primary-nav lg-only" aria-label="Main">
                     <Link
@@ -145,6 +188,18 @@ const onCreate = (kind) => {
         </nav>
 
         <Menu id="user-menu" ref="userMenu" :model="userMenuItems" :popup="true" />
+        <Menu id="band-menu" ref="bandMenu" :model="bandItems" :popup="true" />
+        <Dialog v-model:visible="newBandOpen" modal header="New band" :style="{ width: '24rem', maxWidth: '92vw' }">
+            <form class="new-band" @submit.prevent="createBand">
+                <p>A band has its own events, library, collections, and public page. You'll switch to it once it's created.</p>
+                <InputText v-model="newBand.name" :invalid="!!newBand.errors.name" placeholder="Band name" aria-label="Band name" autofocus fluid required />
+                <small v-if="newBand.errors.name" class="error">{{ newBand.errors.name }}</small>
+                <div class="new-band-actions">
+                    <Button type="button" label="Cancel" severity="secondary" text @click="newBandOpen = false" />
+                    <Button type="submit" label="Create band" :loading="newBand.processing" />
+                </div>
+            </form>
+        </Dialog>
         <Popover ref="newPopover">
             <NewMenu :input-ids="inputIds" @picked="onPicked" @create="onCreate" />
         </Popover>
@@ -193,6 +248,12 @@ const onCreate = (kind) => {
 .nav-link:hover { color: var(--p-text-color); background: var(--p-content-hover-background); }
 .nav-link.on { color: var(--p-primary-color); }
 .spacer { flex: 1; }
+.band-button { white-space: nowrap; margin-left: -0.75rem; max-width: 16rem; }
+.band-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; margin-right: 0.4rem; }
+.new-band { display: flex; flex-direction: column; gap: 0.75rem; }
+.new-band p { margin: 0; color: var(--p-text-muted-color); font-size: 0.875rem; }
+.new-band .error { color: var(--p-red-500); }
+.new-band-actions { display: flex; justify-content: flex-end; gap: 0.5rem; }
 .user-button { white-space: nowrap; }
 .user-name { margin: 0 0.5rem; font-weight: 500; }
 .back {

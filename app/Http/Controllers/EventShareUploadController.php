@@ -52,11 +52,11 @@ class EventShareUploadController extends Controller
 
         abort_unless($this->storage->exists($validated['s3_key']), 422, 'Upload not found in storage.');
 
-        // Row belongs to the event owner — same as the contribute flow — so
-        // every existing policy/listing path treats it like an owner-attached
+        // Row belongs to the event's band — same as the contribute flow — so
+        // every existing policy/listing path treats it like a member-attached
         // upload. The share viewer's optional name is recorded for attribution.
         $media = $event->media()->create([
-            'user_id' => $event->user_id,
+            'band_id' => $event->band_id,
             'contributor_name' => $validated['contributor_name'] ?? null,
             's3_key' => $validated['s3_key'],
             'original_name' => $validated['original_name'],

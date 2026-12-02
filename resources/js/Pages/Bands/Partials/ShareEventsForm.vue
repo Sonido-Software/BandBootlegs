@@ -7,7 +7,10 @@ import { useToast } from 'primevue/usetoast';
 import { apiFetch } from '@/composables/useS3Upload';
 
 const props = defineProps({
+    bandId: { type: Number, required: true },
     shareUrl: { type: String, default: null },
+    // Only the band's owner can turn its public page on or off.
+    canManage: { type: Boolean, default: false },
 });
 
 const toast = useToast();
@@ -16,7 +19,7 @@ const busy = ref(false);
 
 const enable = async () => {
     busy.value = true;
-    const res = await apiFetch(route('profile.share'), { method: 'POST' });
+    const res = await apiFetch(route('bands.share', props.bandId), { method: 'POST' });
     busy.value = false;
     if (!res.ok) return toast.add({ severity: 'error', summary: 'Could not create link', life: 4000 });
     shareUrl.value = (await res.json()).share_url;
@@ -30,7 +33,7 @@ const copy = () => {
 
 const disable = async () => {
     busy.value = true;
-    const res = await apiFetch(route('profile.unshare'), { method: 'DELETE' });
+    const res = await apiFetch(route('bands.unshare', props.bandId), { method: 'DELETE' });
     busy.value = false;
     if (res.ok) { shareUrl.value = null; toast.add({ severity: 'info', summary: 'Sharing disabled', life: 2500 }); }
 };
@@ -42,8 +45,8 @@ const disable = async () => {
         <header class="header">
             <h2>Share all events</h2>
             <p>
-                Create one public link that lists every event you own — including
-                ones you add later. Anyone with the link can browse your events and
+                Create one public link that lists every event in this band — including
+                ones you add later. Anyone with the link can browse the events and
                 play their tracks, photos, and videos, but can't change anything.
             </p>
         </header>
@@ -51,11 +54,12 @@ const disable = async () => {
         <div v-if="shareUrl" class="link-row">
             <InputText :modelValue="shareUrl" readonly fluid @focus="(e) => e.target.select()" />
             <Button icon="pi pi-copy" label="Copy" severity="secondary" @click="copy" />
-            <Button icon="pi pi-times" label="Stop sharing" severity="secondary" text :loading="busy" @click="disable" />
+            <Button v-if="canManage" icon="pi pi-times" label="Stop sharing" severity="secondary" text :loading="busy" @click="disable" />
         </div>
-        <div v-else class="actions">
+        <div v-else-if="canManage" class="actions">
             <Button icon="pi pi-share-alt" label="Create share link" :loading="busy" @click="enable" />
         </div>
+        <p v-else class="muted">The band's owner hasn't turned on a public page.</p>
     </section>
 </template>
 
@@ -65,4 +69,5 @@ const disable = async () => {
 .link-row { display: flex; align-items: center; gap: 0.75rem; flex-wrap: wrap; }
 .link-row :deep(.p-inputtext) { flex: 1 1 18rem; min-width: 0; }
 .actions { display: flex; align-items: center; gap: 1rem; }
+.muted { margin: 0; color: var(--p-text-muted-color); font-size: 0.875rem; }
 </style>

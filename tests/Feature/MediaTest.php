@@ -150,7 +150,7 @@ class MediaTest extends TestCase
             ->assertOk()
             ->assertJsonStructure(['url', 'headers', 's3_key']);
 
-        $this->assertStringStartsWith("media/users/{$user->id}/", $response->json('s3_key'));
+        $this->assertStringStartsWith("media/bands/{$user->currentBand()->id}/", $response->json('s3_key'));
         $this->assertStringEndsWith('.jpg', $response->json('s3_key'));
     }
 
@@ -175,7 +175,7 @@ class MediaTest extends TestCase
 
         $this->actingAs($user)
             ->postJson('/media', [
-                's3_key' => "media/users/{$other->id}/x.jpg",
+                's3_key' => "media/bands/{$other->currentBand()->id}/x.jpg",
                 'original_name' => 'x.jpg',
                 'mime' => 'image/jpeg',
                 'size' => 1024,
@@ -192,7 +192,7 @@ class MediaTest extends TestCase
 
         $this->actingAs($user)
             ->postJson('/media', [
-                's3_key' => "media/users/{$user->id}/missing.jpg",
+                's3_key' => "media/bands/{$user->currentBand()->id}/missing.jpg",
                 'original_name' => 'x.jpg',
                 'mime' => 'image/jpeg',
                 'size' => 1024,
@@ -210,7 +210,7 @@ class MediaTest extends TestCase
         Storage::fake('s3');
         Bus::fake();
 
-        $key = "media/users/{$user->id}/photo.jpg";
+        $key = "media/bands/{$user->currentBand()->id}/photo.jpg";
         Storage::disk('s3')->put($key, 'fake-bytes');
 
         $this->actingAs($user)
@@ -238,7 +238,7 @@ class MediaTest extends TestCase
         Storage::fake('s3');
         Bus::fake();
 
-        $key = "media/users/{$user->id}/clip.mp4";
+        $key = "media/bands/{$user->currentBand()->id}/clip.mp4";
         Storage::disk('s3')->put($key, 'fake-bytes');
 
         $this->actingAs($user)
@@ -262,7 +262,7 @@ class MediaTest extends TestCase
         Storage::fake('s3');
         Bus::fake();
 
-        $key = "media/users/{$user->id}/photo.jpg";
+        $key = "media/bands/{$user->currentBand()->id}/photo.jpg";
         Storage::disk('s3')->put($key, 'bytes');
 
         $this->actingAs($user)
@@ -340,8 +340,8 @@ class MediaTest extends TestCase
         $user = User::factory()->create();
         Storage::fake('s3');
 
-        $key = "media/users/{$user->id}/photo.jpg";
-        $thumb = "media/users/{$user->id}/thumbs/photo.jpg";
+        $key = "media/bands/{$user->currentBand()->id}/photo.jpg";
+        $thumb = "media/bands/{$user->currentBand()->id}/thumbs/photo.jpg";
         Storage::disk('s3')->put($key, 'bytes');
         Storage::disk('s3')->put($thumb, 'thumb-bytes');
         $media = Media::factory()->for($user)->create(['s3_key' => $key, 'thumb_key' => $thumb]);
@@ -418,7 +418,7 @@ class MediaTest extends TestCase
         $user = User::factory()->create();
         Storage::fake('s3');
 
-        $key = "media/users/{$user->id}/orphan.jpg";
+        $key = "media/bands/{$user->currentBand()->id}/orphan.jpg";
         Storage::disk('s3')->put($key, 'bytes');
 
         $this->actingAs($user)
@@ -434,7 +434,7 @@ class MediaTest extends TestCase
         $other = User::factory()->create();
         Storage::fake('s3');
 
-        $key = "media/users/{$other->id}/orphan.jpg";
+        $key = "media/bands/{$other->currentBand()->id}/orphan.jpg";
         Storage::disk('s3')->put($key, 'bytes');
 
         $this->actingAs($user)
@@ -477,7 +477,7 @@ class MediaTest extends TestCase
             ->assertJsonStructure(['key', 'uploadId']);
 
         $this->assertSame('UP9', $response->json('uploadId'));
-        $this->assertStringStartsWith("media/users/{$user->id}/", $response->json('key'));
+        $this->assertStringStartsWith("media/bands/{$user->currentBand()->id}/", $response->json('key'));
         $this->assertStringEndsWith('.mp4', $response->json('key'));
     }
 
@@ -487,7 +487,7 @@ class MediaTest extends TestCase
         $other = User::factory()->create();
 
         $this->actingAs($user)
-            ->getJson('/media/multipart/sign?key=media/users/'.$other->id.'/x.mp4&uploadId=UP1&partNumber=1')
+            ->getJson('/media/multipart/sign?key=media/bands/'.$other->currentBand()->id.'/x.mp4&uploadId=UP1&partNumber=1')
             ->assertForbidden();
     }
 }

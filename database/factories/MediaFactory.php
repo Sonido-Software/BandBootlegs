@@ -18,8 +18,9 @@ class MediaFactory extends Factory
     {
         return [
             'user_id' => User::factory(),
+            'band_id' => fn (array $attributes) => BandFactory::resolveFor($attributes),
             'event_id' => null,
-            's3_key' => 'media/users/x/'.(string) Str::ulid().'.jpg',
+            's3_key' => 'media/bands/x/'.(string) Str::ulid().'.jpg',
             'original_name' => fake()->word().'.jpg',
             'mime' => 'image/jpeg',
             'size' => fake()->numberBetween(100_000, 10_000_000),
@@ -33,12 +34,12 @@ class MediaFactory extends Factory
 
     public function configure(): self
     {
-        // Rewrite the placeholder owner segment to the real user id once known,
+        // Rewrite the placeholder owner segment to the real band id once known,
         // so the key matches the ownership-by-prefix checks.
         return $this->afterMaking(function (Media $media) {
-            if ($media->user_id && str_starts_with($media->s3_key ?? '', 'media/users/x/')) {
+            if ($media->band_id && str_starts_with($media->s3_key ?? '', 'media/bands/x/')) {
                 $ext = pathinfo($media->s3_key, PATHINFO_EXTENSION);
-                $media->s3_key = "media/users/{$media->user_id}/".(string) Str::ulid().'.'.$ext;
+                $media->s3_key = "media/bands/{$media->band_id}/".(string) Str::ulid().'.'.$ext;
             }
         });
     }
@@ -46,7 +47,7 @@ class MediaFactory extends Factory
     public function video(): self
     {
         return $this->state(fn () => [
-            's3_key' => 'media/users/x/'.(string) Str::ulid().'.mp4',
+            's3_key' => 'media/bands/x/'.(string) Str::ulid().'.mp4',
             'original_name' => fake()->word().'.mp4',
             'mime' => 'video/mp4',
             'kind' => 'video',
@@ -56,7 +57,7 @@ class MediaFactory extends Factory
     public function withThumb(): self
     {
         return $this->state(fn (array $attrs) => [
-            'thumb_key' => 'media/users/x/thumbs/'.(string) Str::ulid().'.jpg',
+            'thumb_key' => 'media/bands/x/thumbs/'.(string) Str::ulid().'.jpg',
             'width' => 1600,
             'height' => 1200,
         ]);

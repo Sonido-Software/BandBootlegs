@@ -25,9 +25,9 @@ class UpdateTrackRequest extends FormRequest
             // are trimmed in the controller rather than rejected.
             'default_mix' => ['sometimes', 'nullable', 'array'],
             ...self::mixEntryRules(),
-            // null moves the track out of any event; an id must be an event the
-            // user owns.
-            'event_id' => ['sometimes', 'nullable', 'integer', Rule::exists('events', 'id')->where('user_id', $this->user()->id)],
+            // null moves the track out of any event; an id must be an event in
+            // the track's band.
+            'event_id' => ['sometimes', 'nullable', 'integer', Rule::exists('events', 'id')->where('band_id', $this->route('track')->band_id)],
         ];
     }
 

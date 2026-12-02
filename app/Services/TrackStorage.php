@@ -2,9 +2,9 @@
 
 namespace App\Services;
 
+use App\Models\Band;
 use App\Models\Track;
 use App\Models\TrackChannel;
-use App\Models\User;
 use App\Services\Concerns\InteractsWithS3;
 use Illuminate\Filesystem\AwsS3V3Adapter;
 use Illuminate\Support\Facades\URL;
@@ -26,13 +26,13 @@ class TrackStorage
      * Mint the object keys for one track's channel group. The browser encodes
      * each channel to mono Opus and a peaks envelope locally, then uploads them
      * straight to these keys; the source WAV never leaves the machine. Keys are
-     * grouped under a shared ULID and owner-scoped so the whole set lives
+     * grouped under a shared ULID and band-scoped so the whole set lives
      * together and ownership is derivable from the prefix before any Track row
      * exists.
      *
      * @return array{group:string, channels: list<array{index:int, opus_key:string, peaks_key:string}>}
      */
-    public function channelGroupKeys(User $user, int $count): array
+    public function channelGroupKeys(Band $band, int $count): array
     {
         $group = (string) Str::ulid();
         $channels = [];
@@ -41,8 +41,8 @@ class TrackStorage
             $pad = str_pad((string) $i, 2, '0', STR_PAD_LEFT);
             $channels[] = [
                 'index' => $i,
-                'opus_key' => "users/{$user->id}/{$group}/ch{$pad}.webm",
-                'peaks_key' => "users/{$user->id}/{$group}/ch{$pad}.peaks.json",
+                'opus_key' => "bands/{$band->id}/{$group}/ch{$pad}.webm",
+                'peaks_key' => "bands/{$band->id}/{$group}/ch{$pad}.peaks.json",
             ];
         }
 

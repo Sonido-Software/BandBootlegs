@@ -278,8 +278,8 @@ class TrackTest extends TestCase
 
         $this->assertCount(2, $response->json('targets'));
         foreach ($response->json('targets') as $target) {
-            $this->assertStringStartsWith("users/{$user->id}/", $target['opus_key']);
-            $this->assertStringStartsWith("users/{$user->id}/", $target['peaks_key']);
+            $this->assertStringStartsWith("bands/{$user->currentBand()->id}/", $target['opus_key']);
+            $this->assertStringStartsWith("bands/{$user->currentBand()->id}/", $target['peaks_key']);
             $this->assertStringEndsWith('.webm', $target['opus_key']);
             $this->assertStringEndsWith('.peaks.json', $target['peaks_key']);
         }
@@ -306,7 +306,7 @@ class TrackTest extends TestCase
                 'duration_seconds' => 12.3,
                 'sample_rate' => 48000,
                 'channels' => [
-                    ['index' => 0, 'opus_key' => "users/{$other->id}/g/ch00.webm", 'peaks_key' => "users/{$other->id}/g/ch00.peaks.json", 'size' => 100],
+                    ['index' => 0, 'opus_key' => "bands/{$other->currentBand()->id}/g/ch00.webm", 'peaks_key' => "bands/{$other->currentBand()->id}/g/ch00.peaks.json", 'size' => 100],
                 ],
             ])
             ->assertUnprocessable()
@@ -324,7 +324,7 @@ class TrackTest extends TestCase
                 'duration_seconds' => 12.3,
                 'sample_rate' => 48000,
                 'channels' => [
-                    ['index' => 0, 'opus_key' => "users/{$user->id}/g/ch00.webm", 'peaks_key' => "users/{$user->id}/g/ch00.peaks.json", 'size' => 100],
+                    ['index' => 0, 'opus_key' => "bands/{$user->currentBand()->id}/g/ch00.webm", 'peaks_key' => "bands/{$user->currentBand()->id}/g/ch00.peaks.json", 'size' => 100],
                 ],
             ])
             ->assertStatus(422);
@@ -339,8 +339,8 @@ class TrackTest extends TestCase
 
         $group = 'GROUP1';
         for ($i = 0; $i < 2; $i++) {
-            Storage::disk('s3')->put("users/{$user->id}/{$group}/ch0{$i}.webm", 'opus');
-            Storage::disk('s3')->put("users/{$user->id}/{$group}/ch0{$i}.peaks.json", '{"peaks":[]}');
+            Storage::disk('s3')->put("bands/{$user->currentBand()->id}/{$group}/ch0{$i}.webm", 'opus');
+            Storage::disk('s3')->put("bands/{$user->currentBand()->id}/{$group}/ch0{$i}.peaks.json", '{"peaks":[]}');
         }
 
         $this->actingAs($user)
@@ -349,8 +349,8 @@ class TrackTest extends TestCase
                 'duration_seconds' => 200.5,
                 'sample_rate' => 48000,
                 'channels' => [
-                    ['index' => 0, 'label' => 'Kick', 'opus_key' => "users/{$user->id}/{$group}/ch00.webm", 'peaks_key' => "users/{$user->id}/{$group}/ch00.peaks.json", 'size' => 10],
-                    ['index' => 1, 'label' => 'Snare', 'opus_key' => "users/{$user->id}/{$group}/ch01.webm", 'peaks_key' => "users/{$user->id}/{$group}/ch01.peaks.json", 'size' => 20],
+                    ['index' => 0, 'label' => 'Kick', 'opus_key' => "bands/{$user->currentBand()->id}/{$group}/ch00.webm", 'peaks_key' => "bands/{$user->currentBand()->id}/{$group}/ch00.peaks.json", 'size' => 10],
+                    ['index' => 1, 'label' => 'Snare', 'opus_key' => "bands/{$user->currentBand()->id}/{$group}/ch01.webm", 'peaks_key' => "bands/{$user->currentBand()->id}/{$group}/ch01.peaks.json", 'size' => 20],
                 ],
             ])
             ->assertRedirect();
@@ -370,8 +370,8 @@ class TrackTest extends TestCase
         $event = Event::factory()->for($user)->create();
         Storage::fake('s3');
 
-        Storage::disk('s3')->put("users/{$user->id}/g/ch00.webm", 'opus');
-        Storage::disk('s3')->put("users/{$user->id}/g/ch00.peaks.json", '{}');
+        Storage::disk('s3')->put("bands/{$user->currentBand()->id}/g/ch00.webm", 'opus');
+        Storage::disk('s3')->put("bands/{$user->currentBand()->id}/g/ch00.peaks.json", '{}');
 
         $this->actingAs($user)
             ->post('/tracks', [
@@ -380,7 +380,7 @@ class TrackTest extends TestCase
                 'sample_rate' => 48000,
                 'event_id' => $event->id,
                 'channels' => [
-                    ['index' => 0, 'opus_key' => "users/{$user->id}/g/ch00.webm", 'peaks_key' => "users/{$user->id}/g/ch00.peaks.json", 'size' => 14],
+                    ['index' => 0, 'opus_key' => "bands/{$user->currentBand()->id}/g/ch00.webm", 'peaks_key' => "bands/{$user->currentBand()->id}/g/ch00.peaks.json", 'size' => 14],
                 ],
             ])
             ->assertRedirect();
@@ -400,7 +400,7 @@ class TrackTest extends TestCase
                 'sample_rate' => 48000,
                 'event_id' => $othersEvent->id,
                 'channels' => [
-                    ['index' => 0, 'opus_key' => "users/{$user->id}/g/ch00.webm", 'peaks_key' => "users/{$user->id}/g/ch00.peaks.json", 'size' => 14],
+                    ['index' => 0, 'opus_key' => "bands/{$user->currentBand()->id}/g/ch00.webm", 'peaks_key' => "bands/{$user->currentBand()->id}/g/ch00.peaks.json", 'size' => 14],
                 ],
             ])
             ->assertUnprocessable()
@@ -425,7 +425,7 @@ class TrackTest extends TestCase
         $user = User::factory()->create();
         Storage::fake('s3');
 
-        $key = "users/{$user->id}/del.wav";
+        $key = "bands/{$user->currentBand()->id}/del.wav";
         Storage::disk('s3')->put($key, 'bytes');
         $track = Track::factory()->for($user)->create(['s3_key' => $key]);
 
@@ -442,7 +442,7 @@ class TrackTest extends TestCase
         $user = User::factory()->create();
         Storage::fake('s3');
 
-        $key = "users/{$user->id}/orphan.wav";
+        $key = "bands/{$user->currentBand()->id}/orphan.wav";
         Storage::disk('s3')->put($key, 'bytes');
 
         $this->actingAs($user)
@@ -458,7 +458,7 @@ class TrackTest extends TestCase
         $other = User::factory()->create();
         Storage::fake('s3');
 
-        $key = "users/{$other->id}/orphan.wav";
+        $key = "bands/{$other->currentBand()->id}/orphan.wav";
         Storage::disk('s3')->put($key, 'bytes');
 
         $this->actingAs($user)

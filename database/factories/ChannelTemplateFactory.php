@@ -17,6 +17,7 @@ class ChannelTemplateFactory extends Factory
     {
         return [
             'user_id' => User::factory(),
+            'band_id' => fn (array $attributes) => BandFactory::resolveFor($attributes),
             'name' => fake()->words(2, true),
             'labels' => ['Kick', 'Snare', 'Bass', 'Vox'],
         ];

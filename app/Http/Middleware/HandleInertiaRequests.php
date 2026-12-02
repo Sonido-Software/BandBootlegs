@@ -31,13 +31,24 @@ class HandleInertiaRequests extends Middleware
     {
         return [
             ...parent::share($request),
-            'auth' => [
-                'user' => $request->user(),
-                // The user menu links here; share_token itself stays hidden on the model.
-                'publicPageUrl' => $request->user()?->share_token
-                    ? route('profile.shared', $request->user()->share_token)
-                    : null,
-            ],
+            // Lazy, so a controller that switched bands (opening another band's
+            // event) is reflected in the nav on that same response.
+            'auth' => function () use ($request) {
+                $user = $request->user();
+                $band = $user?->currentBand();
+
+                return [
+                    'user' => $user,
+                    // The band switcher's list and current pick.
+                    'bands' => $user?->bands()->get(['bands.id', 'bands.name'])
+                        ->map(fn ($b) => ['id' => $b->id, 'name' => $b->name]),
+                    'band' => $band ? ['id' => $band->id, 'name' => $band->name] : null,
+                    // The user menu links here; share_token itself stays hidden on the model.
+                    'publicPageUrl' => $band?->share_token
+                        ? route('profile.shared', $band->share_token)
+                        : null,
+                ];
+            },
         ];
     }
 }

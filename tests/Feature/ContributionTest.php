@@ -110,7 +110,8 @@ class ContributionTest extends TestCase
 
         $this->assertDatabaseHas('media', [
             's3_key' => $key,
-            'user_id' => $invite->event->user_id, // belongs to the owner, not a guest
+            'band_id' => $invite->event->band_id, // belongs to the event's band
+            'user_id' => null, // no account uploaded it
             'event_id' => $invite->event_id,
             'event_invite_id' => $invite->id,
             'contributor_name' => 'Jane',

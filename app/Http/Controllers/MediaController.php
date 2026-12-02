@@ -25,13 +25,13 @@ class MediaController extends Controller
 
     public function __construct(private MediaStorage $storage) {}
 
-    /** Every video the user owns, across events, as a flat sortable list. */
+    /** Every video in the current band, across events, as a flat sortable list. */
     public function index(Request $request): Response
     {
         return $this->library($request, 'video');
     }
 
-    /** Every photo the user owns, across events, as a grid. */
+    /** Every photo in the current band, across events, as a grid. */
     public function photos(Request $request): Response
     {
         return $this->library($request, 'image');
@@ -62,7 +62,7 @@ class MediaController extends Controller
             : null;
         $dir = $request->query('dir') === 'asc' ? 'asc' : 'desc';
 
-        $query = $request->user()
+        $query = $this->band($request)
             ->media()
             ->where('kind', $kind)
             ->when($unfiled, fn ($q) => $q->whereNull('event_id'))
@@ -115,7 +115,7 @@ class MediaController extends Controller
     public function uploadUrl(MediaUploadUrlRequest $request): array
     {
         return $this->storage->uploadTarget(
-            $request->user(),
+            $this->band($request),
             $request->validated('content_type'),
             Media::extensionForMime($request->validated('content_type')),
         );
@@ -128,17 +128,17 @@ class MediaController extends Controller
 
     protected function newUploadKey(Request $request, string $contentType): string
     {
-        return $this->storage->newMediaKey($request->user(), Media::extensionForMime($contentType));
+        return $this->storage->newMediaKey($this->band($request), Media::extensionForMime($contentType));
     }
 
     /**
-     * A media key encodes its owner; reject any that isn't this user's. The
+     * A media key encodes its band; reject any outside the current band. The
      * only authorisation the upload endpoints need, since no Media row exists yet.
      */
     protected function assertCanWriteKey(Request $request, string $key): void
     {
         abort_unless(
-            str_starts_with($key, 'media/users/'.$request->user()->id.'/'),
+            str_starts_with($key, 'media/bands/'.$this->band($request)->id.'/'),
             403,
         );
     }
@@ -151,7 +151,8 @@ class MediaController extends Controller
 
         $mime = $request->validated('mime');
 
-        $media = $request->user()->media()->create([
+        $media = $this->band($request)->media()->create([
+            'user_id' => $request->user()->id,
             's3_key' => $key,
             'event_id' => $request->validated('event_id'),
             'original_name' => $request->validated('original_name'),

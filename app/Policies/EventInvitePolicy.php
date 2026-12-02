@@ -7,21 +7,21 @@ use App\Models\EventInvite;
 use App\Models\User;
 
 /**
- * Only an event's owner may mint or revoke its contribution links. Contributors
+ * Only members of an event's band may mint or revoke its contribution links. Contributors
  * never touch these endpoints — they are authorized by the token itself on the
  * public routes, where no policy runs.
  */
 class EventInvitePolicy
 {
-    /** Mint a new invite for an event the user owns. */
+    /** Mint a new invite for an event in one of the user's bands. */
     public function create(User $user, Event $event): bool
     {
-        return $event->user_id === $user->id;
+        return $user->belongsToBand($event->band_id);
     }
 
-    /** Revoke an existing invite the user owns (via its event). */
+    /** Revoke an invite on an event in one of the user's bands. */
     public function delete(User $user, EventInvite $invite): bool
     {
-        return $invite->event->user_id === $user->id;
+        return $user->belongsToBand($invite->event->band_id);
     }
 }

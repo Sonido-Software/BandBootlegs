@@ -75,10 +75,10 @@ class ContributionController extends Controller
 
         $mime = $request->validated('mime');
 
-        // The row belongs to the event owner; the invite is recorded only as
+        // The row belongs to the event's band; the invite is recorded only as
         // attribution, so every existing policy/cascade/listing path is unchanged.
         $media = $invite->event->media()->create([
-            'user_id' => $invite->event->user_id,
+            'band_id' => $invite->event->band_id,
             'event_invite_id' => $invite->id,
             'contributor_name' => $request->validated('contributor_name'),
             's3_key' => $key,

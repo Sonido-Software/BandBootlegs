@@ -20,6 +20,7 @@ class Track extends Model
     }
 
     protected $fillable = [
+        'band_id',
         'user_id',
         'event_id',
         's3_key',
@@ -44,6 +45,12 @@ class Track extends Model
         'duration_seconds' => 'float',
     ];
 
+    public function band(): BelongsTo
+    {
+        return $this->belongsTo(Band::class);
+    }
+
+    /** Who created it; null for anonymous contributions or a deleted account. */
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);

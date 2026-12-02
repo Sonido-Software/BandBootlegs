@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\BandController;
 use App\Http\Controllers\ChannelTemplateController;
 use App\Http\Controllers\CollectionController;
 use App\Http\Controllers\ContributionController;
@@ -41,17 +42,18 @@ Route::post('/events/share/{event:share_token}/media/multipart/abort', [EventSha
 Route::post('/events/share/{event:share_token}/media/cleanup', [EventShareUploadController::class, 'cleanup'])->name('events.shared.media-cleanup');
 Route::post('/events/share/{event:share_token}/media', [EventShareUploadController::class, 'store'])->name('events.shared.media-store');
 
-// A shared profile reaches all of a user's events (and their tracks/media)
-// through the single profile token, so events don't each need their own link.
-Route::get('/u/{user:share_token}', [PublicProfileController::class, 'show'])->name('profile.shared');
-Route::get('/u/{user:share_token}/events/{event}', [PublicProfileController::class, 'showEvent'])->name('profile.shared.event');
-Route::get('/u/{user:share_token}/events/{event}/tracks/{track}', [PublicProfileController::class, 'showTrack'])->name('profile.shared.track-show');
-Route::get('/u/{user:share_token}/events/{event}/tracks/{track}/channels/{channel}/stream', [PublicProfileController::class, 'streamChannel'])->whereNumber('channel')->name('profile.shared.channels.stream');
-Route::get('/u/{user:share_token}/events/{event}/tracks/{track}/channels/{channel}/peaks', [PublicProfileController::class, 'peaksChannel'])->whereNumber('channel')->name('profile.shared.channels.peaks');
-Route::get('/u/{user:share_token}/events/{event}/media/{media}/stream', [PublicProfileController::class, 'streamMedia'])->name('profile.shared.media-stream');
-Route::get('/u/{user:share_token}/events/{event}/media/{media}/thumb', [PublicProfileController::class, 'thumbMedia'])->name('profile.shared.media-thumb');
-Route::get('/u/{user:share_token}/events/{event}/media/{media}/download', [PublicProfileController::class, 'downloadMedia'])->name('profile.shared.media-download');
-Route::get('/u/{user:share_token}/events/{event}/media/download-all', [PublicProfileController::class, 'downloadAllMedia'])->name('profile.shared.media.download-all');
+// A band's public page reaches all of its events (and their tracks/media)
+// through the single band token, so events don't each need their own link.
+// The /u/ prefix predates bands; existing links carried over.
+Route::get('/u/{band:share_token}', [PublicProfileController::class, 'show'])->name('profile.shared');
+Route::get('/u/{band:share_token}/events/{event}', [PublicProfileController::class, 'showEvent'])->name('profile.shared.event');
+Route::get('/u/{band:share_token}/events/{event}/tracks/{track}', [PublicProfileController::class, 'showTrack'])->name('profile.shared.track-show');
+Route::get('/u/{band:share_token}/events/{event}/tracks/{track}/channels/{channel}/stream', [PublicProfileController::class, 'streamChannel'])->whereNumber('channel')->name('profile.shared.channels.stream');
+Route::get('/u/{band:share_token}/events/{event}/tracks/{track}/channels/{channel}/peaks', [PublicProfileController::class, 'peaksChannel'])->whereNumber('channel')->name('profile.shared.channels.peaks');
+Route::get('/u/{band:share_token}/events/{event}/media/{media}/stream', [PublicProfileController::class, 'streamMedia'])->name('profile.shared.media-stream');
+Route::get('/u/{band:share_token}/events/{event}/media/{media}/thumb', [PublicProfileController::class, 'thumbMedia'])->name('profile.shared.media-thumb');
+Route::get('/u/{band:share_token}/events/{event}/media/{media}/download', [PublicProfileController::class, 'downloadMedia'])->name('profile.shared.media-download');
+Route::get('/u/{band:share_token}/events/{event}/media/download-all', [PublicProfileController::class, 'downloadAllMedia'])->name('profile.shared.media.download-all');
 
 // A shared collection reaches its member tracks and media through the single
 // collection token, so items curated from many events don't each need a link.
@@ -94,8 +96,14 @@ Route::middleware('auth')->group(function () {
     Route::get('/profile', [ProfileController::class, 'edit'])->name('profile.edit');
     Route::patch('/profile', [ProfileController::class, 'update'])->name('profile.update');
     Route::delete('/profile', [ProfileController::class, 'destroy'])->name('profile.destroy');
-    Route::post('/profile/share', [ProfileController::class, 'share'])->name('profile.share');
-    Route::delete('/profile/share', [ProfileController::class, 'unshare'])->name('profile.unshare');
+
+    // Bands own all content. /band is the current band's settings page.
+    Route::get('/band', [BandController::class, 'edit'])->name('bands.edit');
+    Route::post('/bands', [BandController::class, 'store'])->name('bands.store');
+    Route::patch('/bands/{band}', [BandController::class, 'update'])->name('bands.update');
+    Route::post('/bands/{band}/switch', [BandController::class, 'switch'])->name('bands.switch');
+    Route::post('/bands/{band}/share', [BandController::class, 'share'])->name('bands.share');
+    Route::delete('/bands/{band}/share', [BandController::class, 'unshare'])->name('bands.unshare');
 });
 
 Route::middleware('auth')->group(function () {

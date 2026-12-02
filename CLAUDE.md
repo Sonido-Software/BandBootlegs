@@ -38,9 +38,16 @@ This project runs under **ddev** (PHP 8.4, Node 24, PostgreSQL 18). Run tooling
   and `App\Services\MediaStorage` share the S3 plumbing through the
   `App\Services\Concerns\InteractsWithS3` trait. Large files (multi-GB video,
   `.wav`) upload **direct to the bucket** via S3 multipart, signed by app
-  endpoints (no Companion). Keys are owner-scoped: `users/{id}/*.wav` for tracks,
-  `media/users/{id}/*` for media — ownership is enforced from the key prefix on
-  the upload endpoints (no row exists yet).
+  endpoints (no Companion). Keys are band-scoped: `bands/{id}/…` for track
+  channels, `media/bands/{id}/*` for media — ownership is enforced from the key
+  prefix on the upload endpoints (no row exists yet). Objects uploaded before
+  bands keep their old `users/{id}/` keys.
+- **Bands:** a `Band` owns all content (`band_id` on events, tracks, media,
+  collections, channel templates); `user_id` there only records who created it.
+  Users join bands through `band_user` (role `owner` or `member`) and work in
+  `users.current_band_id` — use `$this->band($request)` in controllers for
+  listings and new content. Opening another band's item switches to it
+  (`enterBand`). The band's `share_token` is its public page (`/u/{token}`).
 - **Models & relationships:** a `Track` belongs to at most one `Event`
   (`tracks.event_id`, nulled on event delete — events are folders, not playlists).
   `Media` (photos/videos) likewise optionally belongs to an `Event`.
@@ -52,9 +59,10 @@ This project runs under **ddev** (PHP 8.4, Node 24, PostgreSQL 18). Run tooling
 - **Sharing:** `share_token` on `Track`, `Event`, and `Media` powers public,
   unauthenticated routes. A shared event streams its own tracks/media through
   the event token, so members don't each need their own link.
-- **Authorization:** policies are auto-discovered (`App\Policies\{Model}Policy`),
-  owner-only. Controllers call `$this->authorize(...)`; form requests authorize
-  via `$user->can(...)`.
+- **Authorization:** policies are auto-discovered (`App\Policies\{Model}Policy`):
+  any member of the owning band may view/edit content; only the band owner
+  renames the band or toggles its public page. Controllers call
+  `$this->authorize(...)`; form requests authorize via `$user->can(...)`.
 
 ## Conventions
 

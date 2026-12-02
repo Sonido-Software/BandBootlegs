@@ -37,6 +37,7 @@ class Media extends Model
     ];
 
     protected $fillable = [
+        'band_id',
         'user_id',
         'event_id',
         'event_invite_id',
@@ -63,6 +64,12 @@ class Media extends Model
         'rotation' => 'integer',
     ];
 
+    public function band(): BelongsTo
+    {
+        return $this->belongsTo(Band::class);
+    }
+
+    /** Who created it; null for anonymous contributions or a deleted account. */
     public function user(): BelongsTo
     {
         return $this->belongsTo(User::class);

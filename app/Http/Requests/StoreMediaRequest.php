@@ -15,13 +15,15 @@ class StoreMediaRequest extends FormRequest
 
     public function rules(): array
     {
+        $band = $this->user()->currentBand();
+
         return [
-            's3_key' => ['required', 'string', 'starts_with:media/users/'.$this->user()->id.'/'],
+            's3_key' => ['required', 'string', 'starts_with:media/bands/'.$band->id.'/'],
             'original_name' => ['required', 'string', 'max:255'],
             'mime' => ['required', 'string', Rule::in(Media::ALLOWED_MIMES)],
             'size' => ['required', 'integer', 'min:1'],
-            // Optional: drop the upload straight into an event the user owns.
-            'event_id' => ['nullable', 'integer', Rule::exists('events', 'id')->where('user_id', $this->user()->id)],
+            // Optional: drop the upload straight into one of the band's events.
+            'event_id' => ['nullable', 'integer', Rule::exists('events', 'id')->where('band_id', $band->id)],
         ];
     }
 }

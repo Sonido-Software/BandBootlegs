@@ -37,7 +37,7 @@ class EventController extends Controller
 
     public function index(Request $request): Response
     {
-        $events = $request->user()
+        $events = $this->band($request)
             ->events()
             ->withCount(['tracks', 'media'])
             ->orderByRaw('event_date is null, event_date desc')
@@ -62,7 +62,10 @@ class EventController extends Controller
 
     public function store(StoreEventRequest $request): RedirectResponse
     {
-        $event = $request->user()->events()->create($request->validated());
+        $event = $this->band($request)->events()->create([
+            ...$request->validated(),
+            'user_id' => $request->user()->id,
+        ]);
 
         return redirect()->route('events.show', $event->id);
     }
@@ -70,6 +73,7 @@ class EventController extends Controller
     public function show(Request $request, Event $event): Response
     {
         $this->authorize('view', $event);
+        $this->enterBand($request, $event->band_id);
 
         $event->load([
             'tracks' => fn ($q) => $q->forCards()->latest(),
@@ -81,7 +85,7 @@ class EventController extends Controller
             'canEdit' => true,
             'breadcrumbs' => [['label' => 'Events', 'href' => route('events.index')]],
             'types' => Event::TYPES,
-            'assignableTracks' => $request->user()
+            'assignableTracks' => $event->band
                 ->tracks()
                 ->whereNull('event_id')
                 ->latest()
@@ -141,7 +145,7 @@ class EventController extends Controller
         return response()->noContent();
     }
 
-    /** Assign existing (owned) tracks to this event. */
+    /** Assign existing tracks from the event's band to this event. */
     public function attachTracks(Request $request, Event $event): RedirectResponse
     {
         $this->authorize('update', $event);
@@ -151,7 +155,7 @@ class EventController extends Controller
             'track_ids.*' => ['integer'],
         ]);
 
-        $request->user()
+        $event->band
             ->tracks()
             ->whereIn('id', $validated['track_ids'])
             ->update(['event_id' => $event->id]);
@@ -169,7 +173,7 @@ class EventController extends Controller
         return back();
     }
 
-    /** Mint a contribution link for this event (owner only, via policy). */
+    /** Mint a contribution link for this event (band members only, via policy). */
     public function storeInvite(StoreEventInviteRequest $request, Event $event): RedirectResponse
     {
         $event->invites()->create([

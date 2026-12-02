@@ -34,8 +34,9 @@ class TrackController extends Controller
     {
         // `?unfiled=1` narrows the Library to tracks that aren't in an event.
         $unfiled = $request->boolean('unfiled');
+        $band = $this->band($request);
 
-        $tracks = $request->user()
+        $tracks = $band
             ->tracks()
             ->when($unfiled, fn ($q) => $q->whereNull('event_id'))
             ->with('event:id,name')
@@ -61,7 +62,7 @@ class TrackController extends Controller
         return Inertia::render('Tracks/Index', [
             'tracks' => $tracks,
             'unfiled' => $unfiled,
-            'events' => $request->user()
+            'events' => $band
                 ->events()
                 ->latest()
                 ->get(['id', 'name'])
@@ -72,7 +73,8 @@ class TrackController extends Controller
     public function show(Request $request, Track $track): Response
     {
         $this->authorize('view', $track);
-        $track->load('channels', 'event:id,name');
+        $this->enterBand($request, $track->band_id);
+        $track->load('channels', 'event:id,name', 'band');
 
         return Inertia::render('Tracks/Show', [
             'canEdit' => true,
@@ -84,11 +86,11 @@ class TrackController extends Controller
                     ['label' => $track->event->name, 'href' => route('events.show', $track->event->id)],
                 ]
                 : [['label' => 'Library', 'href' => route('tracks.index')]],
-            'templates' => $request->user()
+            'templates' => $track->band
                 ->channelTemplates()
                 ->latest()
                 ->get(['id', 'name', 'labels']),
-            // Owner's other tracks with a saved default mix and a matching
+            // The band's other tracks with a saved default mix and a matching
             // channel count — candidates to "Copy mix from".
             'mixSources' => $this->mixSourcesFor($request, $track),
             // The track's event and how many of its other tracks an "Apply to
@@ -247,7 +249,7 @@ class TrackController extends Controller
     }
 
     /**
-     * Candidate source tracks for "Copy mix from…": owner's other tracks with
+     * Candidate source tracks for "Copy mix from…": the band's other tracks with
      * a saved default_mix and the same channel count.
      *
      * @return array<int, array<string, mixed>>
@@ -259,7 +261,7 @@ class TrackController extends Controller
             return [];
         }
 
-        return $request->user()
+        return $track->band
             ->tracks()
             ->whereKeyNot($track->id)
             ->whereNotNull('default_mix')
@@ -288,7 +290,7 @@ class TrackController extends Controller
             return null;
         }
 
-        $siblings = $request->user()
+        $siblings = $track->band
             ->tracks()
             ->where('event_id', $track->event_id)
             ->whereKeyNot($track->id)
@@ -304,12 +306,12 @@ class TrackController extends Controller
     }
 
     /**
-     * The owner's tracks in this track's event (itself included) that share
+     * The tracks in this track's event (itself included) that share
      * its channel count — the targets of the apply-to-event actions.
      */
     private function eventTracksMatching(Request $request, Track $track): HasMany
     {
-        return $request->user()
+        return $track->band
             ->tracks()
             ->where('event_id', $track->event_id)
             ->where('channels_count', (int) $track->channels_count);
@@ -372,7 +374,7 @@ class TrackController extends Controller
             'channels' => ['required', 'integer', 'min:1', 'max:64'],
         ]);
 
-        $minted = $this->storage->channelGroupKeys($request->user(), $validated['channels']);
+        $minted = $this->storage->channelGroupKeys($this->band($request), $validated['channels']);
 
         $targets = array_map(fn (array $c) => [
             'index' => $c['index'],
@@ -402,13 +404,13 @@ class TrackController extends Controller
     }
 
     /**
-     * A track key encodes its owner; reject any that isn't this user's. The
+     * A track key encodes its band; reject any outside the current band. The
      * only authorisation the upload endpoints need, since no Track row exists
      * yet.
      */
     private function assertOwnsKey(Request $request, string $key): void
     {
-        abort_unless(str_starts_with($key, 'users/'.$request->user()->id.'/'), 403);
+        abort_unless(str_starts_with($key, 'bands/'.$this->band($request)->id.'/'), 403);
     }
 
     public function uploadPut(Request $request): \Illuminate\Http\Response
@@ -431,6 +433,7 @@ class TrackController extends Controller
     {
         $data = $request->validated();
         $user = $request->user();
+        $band = $this->band($request);
         $channels = $data['channels'];
 
         foreach ($channels as $c) {
@@ -438,8 +441,9 @@ class TrackController extends Controller
             abort_unless($this->storage->exists($c['peaks_key']), 422, 'A channel peaks file is missing in storage.');
         }
 
-        DB::transaction(function () use ($user, $data, $channels) {
-            $track = $user->tracks()->create([
+        DB::transaction(function () use ($user, $band, $data, $channels) {
+            $track = $band->tracks()->create([
+                'user_id' => $user->id,
                 'event_id' => $data['event_id'] ?? null,
                 's3_key' => null,
                 'original_name' => $data['original_name'],

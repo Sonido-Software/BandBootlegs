@@ -19,7 +19,8 @@ class TrackFactory extends Factory
     {
         return [
             'user_id' => User::factory(),
-            's3_key' => 'users/x/'.(string) Str::ulid().'.wav',
+            'band_id' => fn (array $attributes) => BandFactory::resolveFor($attributes),
+            's3_key' => 'bands/x/'.(string) Str::ulid().'.wav',
             'original_name' => fake()->word().'.wav',
             'mime' => 'audio/wav',
             'size' => fake()->numberBetween(1_000_000, 50_000_000),
@@ -33,8 +34,8 @@ class TrackFactory extends Factory
     public function configure(): self
     {
         return $this->afterMaking(function (Track $track) {
-            if ($track->user_id && str_starts_with($track->s3_key ?? '', 'users/x/')) {
-                $track->s3_key = 'users/'.$track->user_id.'/'.(string) Str::ulid().'.wav';
+            if ($track->band_id && str_starts_with($track->s3_key ?? '', 'bands/x/')) {
+                $track->s3_key = 'bands/'.$track->band_id.'/'.(string) Str::ulid().'.wav';
             }
         });
     }

@@ -89,16 +89,16 @@ class EventLinkContext
      * Public profile-token share: items stream through the owner's profile token
      * scoped to this event. The event's own token is never exposed here.
      */
-    public static function profileShare(string $userToken, Event $event): self
+    public static function profileShare(string $bandToken, Event $event): self
     {
         return new self(
             shared: true,
-            trackShow: fn (Track $t) => route('profile.shared.track-show', [$userToken, $event->id, $t->id]),
-            mediaStream: fn (Media $m) => route('profile.shared.media-stream', [$userToken, $event->id, $m->id]),
-            mediaThumb: fn (Media $m) => route('profile.shared.media-thumb', [$userToken, $event->id, $m->id]),
-            mediaDownload: fn (Media $m) => route('profile.shared.media-download', [$userToken, $event->id, $m->id]),
+            trackShow: fn (Track $t) => route('profile.shared.track-show', [$bandToken, $event->id, $t->id]),
+            mediaStream: fn (Media $m) => route('profile.shared.media-stream', [$bandToken, $event->id, $m->id]),
+            mediaThumb: fn (Media $m) => route('profile.shared.media-thumb', [$bandToken, $event->id, $m->id]),
+            mediaDownload: fn (Media $m) => route('profile.shared.media-download', [$bandToken, $event->id, $m->id]),
             eventShareUrl: null,
-            mediaDownloadAllUrl: route('profile.shared.media.download-all', [$userToken, $event->id]),
+            mediaDownloadAllUrl: route('profile.shared.media.download-all', [$bandToken, $event->id]),
         );
     }
 }

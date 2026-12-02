@@ -16,7 +16,8 @@ class ChannelTemplateController extends Controller
             ->map(fn ($label) => filled(trim((string) $label)) ? trim((string) $label) : null)
             ->all();
 
-        $template = $request->user()->channelTemplates()->create([
+        $template = $this->band($request)->channelTemplates()->create([
+            'user_id' => $request->user()->id,
             'name' => $request->validated('name'),
             'labels' => $labels,
         ]);
@@ -29,7 +30,7 @@ class ChannelTemplateController extends Controller
 
     public function destroy(Request $request, ChannelTemplate $channelTemplate): Response
     {
-        abort_unless($channelTemplate->user_id === $request->user()->id, 403);
+        abort_unless($request->user()->belongsToBand($channelTemplate->band_id), 403);
 
         $channelTemplate->delete();
 

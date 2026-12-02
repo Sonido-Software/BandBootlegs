@@ -36,7 +36,7 @@ class CollectionController extends Controller
 
     public function index(Request $request): Response
     {
-        $collections = $request->user()
+        $collections = $this->band($request)
             ->collections()
             ->withCount(['tracks', 'media'])
             ->latest()
@@ -55,11 +55,11 @@ class CollectionController extends Controller
         ]);
     }
 
-    /** Lightweight JSON list of the user's collections, for "Add to collection" menus. */
+    /** Lightweight JSON list of the band's collections, for "Add to collection" menus. */
     public function list(Request $request): JsonResponse
     {
         return response()->json([
-            'collections' => $request->user()
+            'collections' => $this->band($request)
                 ->collections()
                 ->latest()
                 ->get(['id', 'name'])
@@ -69,7 +69,10 @@ class CollectionController extends Controller
 
     public function store(StoreCollectionRequest $request): RedirectResponse
     {
-        $collection = $request->user()->collections()->create($request->validated());
+        $collection = $this->band($request)->collections()->create([
+            ...$request->validated(),
+            'user_id' => $request->user()->id,
+        ]);
 
         return redirect()->route('collections.show', $collection->id);
     }
@@ -77,6 +80,7 @@ class CollectionController extends Controller
     public function show(Request $request, Collection $collection): Response
     {
         $this->authorize('view', $collection);
+        $this->enterBand($request, $collection->band_id);
 
         $collection->load(['tracks' => fn ($q) => $q->forCards(), 'media']);
 
@@ -135,7 +139,7 @@ class CollectionController extends Controller
         return response()->noContent();
     }
 
-    /** Add owned tracks or media to the collection (idempotent). */
+    /** Add the band's tracks or media to the collection (idempotent). */
     public function attach(Request $request, Collection $collection): RedirectResponse
     {
         $this->authorize('update', $collection);
@@ -146,8 +150,8 @@ class CollectionController extends Controller
             'ids.*' => ['integer'],
         ]);
 
-        // Only ever attach items the user owns — the id list is client-supplied.
-        $ownedIds = $this->ownedItemIds($request, $validated['type'], $validated['ids']);
+        // Only ever attach the collection's own band's items — the id list is client-supplied.
+        $ownedIds = $this->ownedItemIds($collection, $validated['type'], $validated['ids']);
         $this->relationFor($collection, $validated['type'])->syncWithoutDetaching($ownedIds);
 
         return back();
@@ -170,14 +174,16 @@ class CollectionController extends Controller
     }
 
     /**
-     * The user's tracks and media, for the "Add items" picker. Optionally
+     * The band's tracks and media, for the "Add items" picker. Optionally
      * filtered by a name query.
      */
     public function candidates(Request $request): JsonResponse
     {
         $q = trim((string) $request->query('q', ''));
 
-        $tracks = $request->user()->tracks()
+        $band = $this->band($request);
+
+        $tracks = $band->tracks()
             ->when($q !== '', fn ($b) => $b->whereLike('original_name', "%{$q}%"))
             ->latest()
             ->get(['id', 'original_name', 'duration_seconds'])
@@ -187,7 +193,7 @@ class CollectionController extends Controller
                 'duration_seconds' => $t->duration_seconds,
             ]);
 
-        $media = $request->user()->media()
+        $media = $band->media()
             ->when($q !== '', fn ($b) => $b->whereLike('original_name', "%{$q}%"))
             ->latest()
             ->get()
@@ -208,14 +214,14 @@ class CollectionController extends Controller
     }
 
     /**
-     * Narrow a client-supplied id list to items the user actually owns.
+     * Narrow a client-supplied id list to items in the collection's band.
      *
      * @param  array<int>  $ids
      * @return array<int>
      */
-    private function ownedItemIds(Request $request, string $type, array $ids): array
+    private function ownedItemIds(Collection $collection, string $type, array $ids): array
     {
-        $relation = $type === 'track' ? $request->user()->tracks() : $request->user()->media();
+        $relation = $type === 'track' ? $collection->band->tracks() : $collection->band->media();
 
         return $relation->whereIn('id', $ids)->pluck('id')->all();
     }

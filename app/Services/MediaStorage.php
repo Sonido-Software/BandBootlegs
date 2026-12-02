@@ -2,10 +2,10 @@
 
 namespace App\Services;
 
+use App\Models\Band;
 use App\Models\Event;
 use App\Models\EventInvite;
 use App\Models\Media;
-use App\Models\User;
 use App\Services\Concerns\InteractsWithS3;
 use Illuminate\Filesystem\AwsS3V3Adapter;
 use Illuminate\Support\Facades\URL;
@@ -31,9 +31,9 @@ class MediaStorage
      *
      * @return array{url: string, headers: array<string, string>, s3_key: string}
      */
-    public function uploadTarget(User $user, string $contentType, string $extension): array
+    public function uploadTarget(Band $band, string $contentType, string $extension): array
     {
-        $key = $this->newMediaKey($user, $extension);
+        $key = $this->newMediaKey($band, $extension);
 
         return $this->signedPut($key, $contentType, fn () => URL::temporarySignedRoute(
             'media.upload-put',
@@ -44,7 +44,7 @@ class MediaStorage
 
     /**
      * Mint an upload target for an anonymous contribution. Identical to
-     * {@see uploadTarget} but keyed under the event (not a user), so the public
+     * {@see uploadTarget} but keyed under the event (not a band), so the public
      * upload endpoints can authorise from the invite token instead of auth().
      * The local-disk fallback signs the token-scoped contribution put route.
      *
@@ -110,13 +110,13 @@ class MediaStorage
     }
 
     /**
-     * Per-user, ULID-named key so ownership is enforceable from the key alone
+     * Per-band, ULID-named key so ownership is enforceable from the key alone
      * and two uploads never collide. The extension is normalised to a short
      * lowercase token.
      */
-    public function newMediaKey(User $user, string $extension): string
+    public function newMediaKey(Band $band, string $extension): string
     {
-        return "media/users/{$user->id}/".(string) Str::ulid().'.'.$this->normalizeExt($extension);
+        return "media/bands/{$band->id}/".(string) Str::ulid().'.'.$this->normalizeExt($extension);
     }
 
     /**

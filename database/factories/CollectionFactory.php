@@ -18,6 +18,7 @@ class CollectionFactory extends Factory
     {
         return [
             'user_id' => User::factory(),
+            'band_id' => fn (array $attributes) => BandFactory::resolveFor($attributes),
             'name' => fake()->words(2, true),
             'description' => fake()->sentence(),
             'share_token' => null,
