@@ -47,6 +47,7 @@ class RegisteredUserController extends Controller
 
         Auth::login($user);
 
-        return redirect(route('events.index', absolute: false));
+        // intended: someone signing up from a band invite goes back to it.
+        return redirect()->intended(route('events.index', absolute: false));
     }
 }

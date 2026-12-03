@@ -1,26 +1,73 @@
 <script setup>
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue';
 import ShareEventsForm from './Partials/ShareEventsForm.vue';
-import { Head, useForm } from '@inertiajs/vue3';
+import InviteLinkForm from './Partials/InviteLinkForm.vue';
+import { computed, ref } from 'vue';
+import { Head, router, useForm, usePage } from '@inertiajs/vue3';
 import Card from 'primevue/card';
 import InputText from 'primevue/inputtext';
 import Button from 'primevue/button';
 import Tag from 'primevue/tag';
+import Menu from 'primevue/menu';
+import Message from 'primevue/message';
+import ConfirmDialog from 'primevue/confirmdialog';
+import { useConfirm } from 'primevue/useconfirm';
 
 const props = defineProps({
     band: { type: Object, required: true },
     canManage: { type: Boolean, default: false },
     members: { type: Array, default: () => [] },
+    inviteUrl: { type: String, default: null },
 });
+
+const page = usePage();
+const confirm = useConfirm();
+const me = computed(() => page.props.auth.user.id);
+const memberError = computed(() => page.props.errors.members);
 
 const form = useForm({ name: props.band.name });
 const save = () => form.patch(route('bands.update', props.band.id), { preserveScroll: true });
+
+// --- Members -----------------------------------------------------------------
+const setRole = (m, role) => router.patch(route('bands.members.update', [props.band.id, m.id]), { role }, { preserveScroll: true });
+
+const remove = (m) => {
+    const leaving = m.id === me.value;
+    confirm.require({
+        header: leaving ? `Leave ${props.band.name}?` : `Remove ${m.name}?`,
+        message: leaving
+            ? "You'll lose access to the band's events and library. Everything you uploaded stays with the band."
+            : `${m.name} will lose access to the band. Everything they uploaded stays with the band.`,
+        acceptProps: { label: leaving ? 'Leave band' : 'Remove', severity: 'danger' },
+        rejectProps: { label: 'Cancel', severity: 'secondary', text: true },
+        accept: () => router.delete(route('bands.members.destroy', [props.band.id, m.id]), { preserveScroll: true }),
+    });
+};
+
+const memberMenu = ref(null);
+const menuItems = ref([]);
+const openMemberMenu = (e, m) => {
+    const isOwner = m.role === 'owner';
+    const self = m.id === me.value;
+    menuItems.value = [
+        ...(props.canManage ? [isOwner
+            ? { label: 'Make member', icon: 'pi pi-user', command: () => setRole(m, 'member') }
+            : { label: 'Make owner', icon: 'pi pi-crown', command: () => setRole(m, 'owner') }] : []),
+        self
+            ? { label: 'Leave band', icon: 'pi pi-sign-out', command: () => remove(m) }
+            : { label: 'Remove from band', icon: 'pi pi-user-minus', command: () => remove(m) },
+    ];
+    memberMenu.value.toggle(e);
+};
+// Members manage only themselves; owners everyone.
+const hasMenu = (m) => props.canManage || m.id === me.value;
 </script>
 
 <template>
     <Head title="Band settings" />
 
     <AuthenticatedLayout>
+        <ConfirmDialog />
         <template #header>
             <h2 class="page-title">{{ band.name }}</h2>
         </template>
@@ -58,17 +105,32 @@ const save = () => form.patch(route('bands.update', props.band.id), { preserveSc
                     <section>
                         <header class="header">
                             <h2>Members</h2>
-                            <p>Everyone here can see, upload, edit, and share the band's events, tracks, photos, and videos.</p>
+                            <p>Everyone here can see, upload, edit, and share the band's events, tracks, photos, and videos. Owners also manage the band's name, public page, and members.</p>
                         </header>
+                        <InviteLinkForm v-if="canManage" :band-id="band.id" :invite-url="inviteUrl" />
+                        <Message v-if="memberError" severity="warn" :closable="false" class="member-error">{{ memberError }}</Message>
                         <ul class="members">
                             <li v-for="m in members" :key="m.id">
-                                <div>
-                                    <div class="member-name">{{ m.name }}</div>
+                                <div class="member-info">
+                                    <div class="member-name">{{ m.name }}<span v-if="m.id === me" class="muted"> (you)</span></div>
                                     <div class="muted">{{ m.email }}</div>
                                 </div>
-                                <Tag v-if="m.role === 'owner'" value="Owner" severity="secondary" />
+                                <div class="member-actions">
+                                    <Tag v-if="m.role === 'owner'" value="Owner" severity="secondary" />
+                                    <Button
+                                        v-if="hasMenu(m)"
+                                        icon="pi pi-ellipsis-v"
+                                        text
+                                        rounded
+                                        severity="secondary"
+                                        :aria-label="`Options for ${m.name}`"
+                                        aria-haspopup="true"
+                                        @click="(e) => openMemberMenu(e, m)"
+                                    />
+                                </div>
                             </li>
                         </ul>
+                        <Menu ref="memberMenu" :model="menuItems" :popup="true" />
                     </section>
                 </template>
             </Card>
@@ -96,6 +158,9 @@ const save = () => form.patch(route('bands.update', props.band.id), { preserveSc
 }
 .members li:first-child { border-top: 0; }
 .member-name { font-weight: 500; }
+.member-info { min-width: 0; overflow-wrap: anywhere; }
+.member-actions { display: flex; align-items: center; gap: 0.25rem; flex-shrink: 0; }
+.member-error { margin-bottom: 1rem; }
 .fade-enter-active, .fade-leave-active { transition: opacity 0.2s; }
 .fade-enter-from, .fade-leave-to { opacity: 0; }
 </style>

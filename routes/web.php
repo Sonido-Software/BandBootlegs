@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\BandController;
+use App\Http\Controllers\BandMemberController;
 use App\Http\Controllers\ChannelTemplateController;
 use App\Http\Controllers\CollectionController;
 use App\Http\Controllers\ContributionController;
@@ -83,6 +84,11 @@ Route::post('/contribute/{invite}/multipart/abort', [ContributionController::cla
 Route::post('/contribute/{invite}/cleanup', [ContributionController::class, 'cleanup'])->name('contribute.cleanup');
 Route::post('/contribute/{invite}', [ContributionController::class, 'store'])->name('contribute.store');
 
+// A band's join link. The page is public so guests can see what they're
+// joining before signing up; joining itself needs an account.
+Route::get('/join/{token}', [BandMemberController::class, 'show'])->name('bands.join');
+Route::post('/join/{token}', [BandMemberController::class, 'join'])->middleware('auth')->name('bands.join.store');
+
 Route::get('/', function () {
     return Inertia::render('Welcome', [
         'canLogin' => Route::has('login'),
@@ -104,6 +110,10 @@ Route::middleware('auth')->group(function () {
     Route::post('/bands/{band}/switch', [BandController::class, 'switch'])->name('bands.switch');
     Route::post('/bands/{band}/share', [BandController::class, 'share'])->name('bands.share');
     Route::delete('/bands/{band}/share', [BandController::class, 'unshare'])->name('bands.unshare');
+    Route::post('/bands/{band}/invite', [BandMemberController::class, 'createInvite'])->name('bands.invite.store');
+    Route::delete('/bands/{band}/invite', [BandMemberController::class, 'destroyInvite'])->name('bands.invite.destroy');
+    Route::patch('/bands/{band}/members/{member}', [BandMemberController::class, 'updateRole'])->name('bands.members.update');
+    Route::delete('/bands/{band}/members/{member}', [BandMemberController::class, 'destroy'])->name('bands.members.destroy');
 });
 
 Route::middleware('auth')->group(function () {

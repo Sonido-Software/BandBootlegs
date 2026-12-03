@@ -17,4 +17,10 @@ class BandPolicy
     {
         return $user->ownsBand($band);
     }
+
+    /** Owners manage anyone; everyone may remove themselves (leave). */
+    public function removeMember(User $user, Band $band, User $member): bool
+    {
+        return $user->is($member) ? $user->belongsToBand($band) : $user->ownsBand($band);
+    }
 }

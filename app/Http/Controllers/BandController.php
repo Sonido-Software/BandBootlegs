@@ -21,6 +21,7 @@ class BandController extends Controller
     public function edit(Request $request): Response
     {
         $band = $this->band($request);
+        $canManage = $request->user()->ownsBand($band);
 
         return Inertia::render('Bands/Edit', [
             'band' => [
@@ -29,7 +30,8 @@ class BandController extends Controller
                 // The token is hidden on the model, so pass the public link explicitly.
                 'share_url' => $band->share_token ? route('profile.shared', $band->share_token) : null,
             ],
-            'canManage' => $request->user()->ownsBand($band),
+            'canManage' => $canManage,
+            'inviteUrl' => $canManage && $band->invite_token ? route('bands.join', $band->invite_token) : null,
             'members' => $band->members()
                 ->orderByPivot('created_at')
                 ->get(['users.id', 'users.name', 'users.email'])

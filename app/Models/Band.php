@@ -9,7 +9,8 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
 
 /**
  * The owner of all content. Users reach a band's events, library, and
- * collections through membership; `share_token` is the band's public page.
+ * collections through membership; `share_token` is the band's public page and
+ * `invite_token` its join link.
  */
 class Band extends Model
 {
@@ -19,13 +20,18 @@ class Band extends Model
 
     public const ROLE_MEMBER = 'member';
 
-    protected $fillable = ['name', 'share_token'];
+    protected $fillable = ['name', 'share_token', 'invite_token'];
 
-    protected $hidden = ['share_token'];
+    protected $hidden = ['share_token', 'invite_token'];
 
     public function members(): BelongsToMany
     {
         return $this->belongsToMany(User::class)->withPivot('role')->withTimestamps();
+    }
+
+    public function owners(): BelongsToMany
+    {
+        return $this->members()->wherePivot('role', self::ROLE_OWNER);
     }
 
     public function events(): HasMany

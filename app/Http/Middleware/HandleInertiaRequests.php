@@ -35,7 +35,7 @@ class HandleInertiaRequests extends Middleware
             // event) is reflected in the nav on that same response.
             'auth' => function () use ($request) {
                 $user = $request->user();
-                $band = $user?->currentBand();
+                $band = $user?->currentBandIfAny();
 
                 return [
                     'user' => $user,

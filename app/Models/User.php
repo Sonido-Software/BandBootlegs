@@ -63,17 +63,23 @@ class User extends Authenticatable implements MustVerifyEmail
      */
     public function currentBand(): Band
     {
+        return $this->currentBandIfAny() ?? tap($this->createBand($this->name), fn (Band $b) => $this->switchBand($b));
+    }
+
+    /**
+     * Like currentBand() without creating one, for places that only display
+     * it: someone who signed up from an invite shouldn't get a band of their
+     * own just by looking at the join page.
+     */
+    public function currentBandIfAny(): ?Band
+    {
         $band = $this->current_band_id && $this->belongsToBand($this->current_band_id)
             ? $this->currentBandRelation
             : null;
 
         $band ??= $this->bands()->first();
 
-        if (! $band) {
-            $band = $this->createBand($this->name);
-        }
-
-        if ($this->current_band_id !== $band->id) {
+        if ($band && $this->current_band_id !== $band->id) {
             $this->switchBand($band);
         }
 
@@ -96,6 +102,20 @@ class User extends Authenticatable implements MustVerifyEmail
 
             return $band;
         });
+    }
+
+    /** Join a band as a member; a no-op (keeping the role) if already in it. */
+    public function joinBand(Band $band): void
+    {
+        if (! $this->belongsToBand($band)) {
+            $band->members()->attach($this->id, ['role' => Band::ROLE_MEMBER]);
+            $this->bandIdsCache = null;
+        }
+    }
+
+    public function forgetBandIds(): void
+    {
+        $this->bandIdsCache = null;
     }
 
     /** @return list<int> */
