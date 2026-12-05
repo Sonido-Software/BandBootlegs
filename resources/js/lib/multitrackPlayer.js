@@ -467,10 +467,27 @@ export class MultitrackPlayer {
      * fall back to plain <audio> elements) if any of that fails.
      */
     async load(timeoutMs = 20000) {
+        // The deadline covers everything, not just decoding: a stalled fetch
+        // or audio-clock call must still let the caller fall back.
+        let timer;
+        try {
+            await Promise.race([
+                this.loadOpening(),
+                new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Timed out loading the channels')), timeoutMs); }),
+            ]);
+        } finally {
+            clearTimeout(timer);
+        }
+    }
+
+    async loadOpening() {
         // Nothing plays until play(): a context created after any click on the
         // page starts out running, and the opening is scheduled during load.
-        await this.ctx.suspend().catch(() => {});
+        // Only suspend a running one: iOS Safari starts the context suspended
+        // until a tap, and suspend() on it there never resolves.
+        if (this.ctx.state === 'running') await this.ctx.suspend().catch(() => {});
         await Promise.all(this.channels.map((c) => c.load()));
+        if (this.destroyed) throw new Error('Player destroyed while loading'); // timed out meanwhile
         const first = this.channels[0].head;
         this.sampleRate = first.sampleRate;
         for (const c of this.channels) {
@@ -483,15 +500,7 @@ export class MultitrackPlayer {
         this.pumpTimer = setInterval(() => this.pump(), PUMP_MS);
         this.emit('loadedmetadata');
         this.emit('durationchange');
-        let timer;
-        try {
-            await Promise.race([
-                this.ready,
-                new Promise((_, reject) => { timer = setTimeout(() => reject(new Error('Timed out decoding the channels')), timeoutMs); }),
-            ]);
-        } finally {
-            clearTimeout(timer);
-        }
+        await this.ready;
     }
 
     seek(sec) {

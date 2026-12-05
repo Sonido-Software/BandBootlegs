@@ -854,6 +854,10 @@ const loadDecodedPlayer = async (channelMeta) => {
     const Ctx = window.AudioContext || window.webkitAudioContext;
     if (!Ctx || !(await isMultitrackDecodeSupported())) return null;
 
+    // iOS treats Web Audio as "ambient" and the ringer switch silences it;
+    // claim a playback session like a music app.
+    if (navigator.audioSession) navigator.audioSession.type = 'playback';
+
     let ctx;
     try {
         ctx = new Ctx({ sampleRate: 48000 });
