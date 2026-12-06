@@ -35,13 +35,15 @@ class Collection extends Model
         return $this->belongsTo(User::class);
     }
 
+    // Items show in the order they were added; without an explicit order the
+    // database is free to return them by whatever index it walks.
     public function tracks(): MorphToMany
     {
-        return $this->morphedByMany(Track::class, 'collectable', 'collectables')->withTimestamps();
+        return $this->morphedByMany(Track::class, 'collectable', 'collectables')->withTimestamps()->orderByPivot('id');
     }
 
     public function media(): MorphToMany
     {
-        return $this->morphedByMany(Media::class, 'collectable', 'collectables')->withTimestamps();
+        return $this->morphedByMany(Media::class, 'collectable', 'collectables')->withTimestamps()->orderByPivot('id');
     }
 }

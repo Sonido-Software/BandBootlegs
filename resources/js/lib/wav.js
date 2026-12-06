@@ -89,6 +89,10 @@ export async function readWavHeader(file) {
             // RF64 marks unknown sizes as 0xFFFFFFFF and the real value lives
             // in ds64; standard RIFF carries it inline.
             dataLength = (size === 0xffffffff && ds64DataSize != null) ? ds64DataSize : size;
+            // A recorder that lost power or a cut-short copy leaves the header
+            // claiming more (or a 0xFFFFFFFF placeholder) than the file holds;
+            // trust the bytes actually there.
+            dataLength = Math.max(0, Math.min(dataLength, file.size - dataOffset));
             break;
         }
 

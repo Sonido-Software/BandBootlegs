@@ -116,15 +116,27 @@ const selectedMedia = ref(new Set());
 const memberTrackIds = computed(() => new Set(tracks.value.map((t) => t.id)));
 const memberMediaIds = computed(() => new Set(media.value.map((m) => m.id)));
 
+// Responses can land out of order; only the newest request may fill the list.
+let candidatesSeq = 0;
 const loadCandidates = async () => {
+    const seq = ++candidatesSeq;
     loadingCandidates.value = true;
     try {
         const res = await apiFetch(route('collections.candidates', { q: query.value || undefined }));
-        candidates.value = res.ok ? await res.json() : { tracks: [], media: [] };
+        const data = res.ok ? await res.json() : { tracks: [], media: [] };
+        if (seq === candidatesSeq) candidates.value = data;
     } finally {
-        loadingCandidates.value = false;
+        if (seq === candidatesSeq) loadingCandidates.value = false;
     }
 };
+
+// Each search rebuilds signed thumbnail URLs server-side; wait for a pause in typing.
+let searchTimer = null;
+const searchCandidates = () => {
+    clearTimeout(searchTimer);
+    searchTimer = setTimeout(loadCandidates, 250);
+};
+onUnmounted(() => clearTimeout(searchTimer));
 
 const openAdd = () => {
     selectedTracks.value = new Set();
@@ -291,7 +303,7 @@ onUnmounted(() => window.removeEventListener('keydown', onLightboxKey));
         <Dialog v-if="canEdit" v-model:visible="showAdd" modal header="Add items" :style="{ width: '48rem' }" :contentStyle="{ maxHeight: '70vh' }">
             <div class="picker">
                 <span class="p-input-icon-left search">
-                    <InputText v-model="query" placeholder="Search your tracks and media…" class="full" @input="loadCandidates" />
+                    <InputText v-model="query" placeholder="Search your tracks and media…" class="full" @input="searchCandidates" />
                 </span>
 
                 <div v-if="loadingCandidates" class="picker-loading"><i class="pi pi-spin pi-spinner" /> Loading…</div>

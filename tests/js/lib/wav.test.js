@@ -39,6 +39,15 @@ async function dataPortion(blob) {
 }
 
 describe('readWavHeader', () => {
+    it('trusts the file size over a header claiming more data (truncated recording)', async () => {
+        const full = makeWav({ durationSeconds: 1, sampleRate: 8000 });
+        // Keep the header (which still claims 1 s) but only half the PCM.
+        const cut = full.slice(0, 44 + 8000);
+        const h = await readWavHeader(cut);
+        expect(h.dataLength).toBe(8000);
+        expect(h.durationSeconds).toBeCloseTo(0.5, 5);
+    });
+
     it('parses sample rate, channel count and bit depth', async () => {
         const wav = makeWav({ durationSeconds: 1, sampleRate: 44100, channels: 2, bitsPerSample: 24 });
         const h = await readWavHeader(wav);

@@ -67,6 +67,8 @@ export async function scanWindows(file, header, opts = {}) {
             Math.floor(view.byteLength / bytesPerWindow),
             totalWindows - windowIndex,
         );
+        // A short read (file shorter than its header says) would never advance.
+        if (wholeWindows === 0) break;
 
         for (let w = 0; w < wholeWindows; w++) {
             const base = w * bytesPerWindow;

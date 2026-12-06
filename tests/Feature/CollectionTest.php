@@ -242,4 +242,16 @@ class CollectionTest extends TestCase
             ->assertJsonCount(1, 'media')
             ->assertJsonPath('tracks.0.name', 'mine.wav');
     }
+
+    public function test_items_list_in_the_order_they_were_added(): void
+    {
+        $user = User::factory()->create();
+        $collection = Collection::factory()->for($user)->create();
+        [$older, $newer] = Track::factory()->for($user)->count(2)->create();
+
+        $collection->tracks()->attach($newer->id);
+        $collection->tracks()->attach($older->id);
+
+        $this->assertSame([$newer->id, $older->id], $collection->tracks()->pluck('tracks.id')->all());
+    }
 }
