@@ -1,12 +1,12 @@
 ---
-name: ship
+name: sh
 description: "Ship the current work straight to master: validate, commit, and push. Pre-production mode: no feature branch and no PR until the user changes this skill."
 argument-hint: "[optional note on what to include or how to frame the commit]"
 ---
 
 Ship the current work: $ARGUMENTS
 
-> **Pre-production mode.** The app is just for Ben and the band for now, so work is committed and pushed **directly to `master`**: no feature branch, no PR, no `/pr-review` handoff. When the user says it's time for branches and PRs, switch this skill to branch and open a PR (see sonido's `~/dev/sonido/.claude/skills/ship/SKILL.md`).
+> **Pre-production mode.** The app is just for Ben and the band for now, so work is committed and pushed **directly to `master`**: no feature branch, no PR, no `/pr-review` handoff. When the user says it's time for branches and PRs, switch this skill to branch and open a PR (see sonido's `~/dev/sonido/.claude/skills/sh/SKILL.md`).
 
 **Committing:** invoking this skill is the explicit request to commit and push **the current work to `master`, for this run only**. It does not carry forward to later messages, and it never covers force pushing, rebasing, amending, or rewriting history.
 
