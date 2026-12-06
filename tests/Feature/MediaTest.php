@@ -175,7 +175,7 @@ class MediaTest extends TestCase
 
         $this->actingAs($user)
             ->postJson('/media', [
-                's3_key' => "media/bands/{$other->currentBand()->id}/x.jpg",
+                's3_key' => "media/bands/{$other->currentBand()->id}/01JABCDEFGHJKMNPQRSTVWXYZ0.jpg",
                 'original_name' => 'x.jpg',
                 'mime' => 'image/jpeg',
                 'size' => 1024,
@@ -192,7 +192,7 @@ class MediaTest extends TestCase
 
         $this->actingAs($user)
             ->postJson('/media', [
-                's3_key' => "media/bands/{$user->currentBand()->id}/missing.jpg",
+                's3_key' => "media/bands/{$user->currentBand()->id}/01JABCDEFGHJKMNPQRSTVWXYZ0.jpg",
                 'original_name' => 'x.jpg',
                 'mime' => 'image/jpeg',
                 'size' => 1024,
@@ -210,7 +210,7 @@ class MediaTest extends TestCase
         Storage::fake('s3');
         Bus::fake();
 
-        $key = "media/bands/{$user->currentBand()->id}/photo.jpg";
+        $key = "media/bands/{$user->currentBand()->id}/01JABCDEFGHJKMNPQRSTVWXYZ0.jpg";
         Storage::disk('s3')->put($key, 'fake-bytes');
 
         $this->actingAs($user)
@@ -238,7 +238,7 @@ class MediaTest extends TestCase
         Storage::fake('s3');
         Bus::fake();
 
-        $key = "media/bands/{$user->currentBand()->id}/clip.mp4";
+        $key = "media/bands/{$user->currentBand()->id}/01JABCDEFGHJKMNPQRSTVWXYZ0.mp4";
         Storage::disk('s3')->put($key, 'fake-bytes');
 
         $this->actingAs($user)
@@ -262,7 +262,7 @@ class MediaTest extends TestCase
         Storage::fake('s3');
         Bus::fake();
 
-        $key = "media/bands/{$user->currentBand()->id}/photo.jpg";
+        $key = "media/bands/{$user->currentBand()->id}/01JABCDEFGHJKMNPQRSTVWXYZ0.jpg";
         Storage::disk('s3')->put($key, 'bytes');
 
         $this->actingAs($user)
@@ -340,8 +340,8 @@ class MediaTest extends TestCase
         $user = User::factory()->create();
         Storage::fake('s3');
 
-        $key = "media/bands/{$user->currentBand()->id}/photo.jpg";
-        $thumb = "media/bands/{$user->currentBand()->id}/thumbs/photo.jpg";
+        $key = "media/bands/{$user->currentBand()->id}/01JABCDEFGHJKMNPQRSTVWXYZ0.jpg";
+        $thumb = "media/bands/{$user->currentBand()->id}/thumbs/01JABCDEFGHJKMNPQRSTVWXYZ0.jpg";
         Storage::disk('s3')->put($key, 'bytes');
         Storage::disk('s3')->put($thumb, 'thumb-bytes');
         $media = Media::factory()->for($user)->create(['s3_key' => $key, 'thumb_key' => $thumb]);
@@ -418,7 +418,7 @@ class MediaTest extends TestCase
         $user = User::factory()->create();
         Storage::fake('s3');
 
-        $key = "media/bands/{$user->currentBand()->id}/orphan.jpg";
+        $key = "media/bands/{$user->currentBand()->id}/01JABCDEFGHJKMNPQRSTVWXYZ0.jpg";
         Storage::disk('s3')->put($key, 'bytes');
 
         $this->actingAs($user)
@@ -434,7 +434,7 @@ class MediaTest extends TestCase
         $other = User::factory()->create();
         Storage::fake('s3');
 
-        $key = "media/bands/{$other->currentBand()->id}/orphan.jpg";
+        $key = "media/bands/{$other->currentBand()->id}/01JABCDEFGHJKMNPQRSTVWXYZ0.jpg";
         Storage::disk('s3')->put($key, 'bytes');
 
         $this->actingAs($user)
@@ -489,5 +489,34 @@ class MediaTest extends TestCase
         $this->actingAs($user)
             ->getJson('/media/multipart/sign?key=media/bands/'.$other->currentBand()->id.'/x.mp4&uploadId=UP1&partNumber=1')
             ->assertForbidden();
+    }
+
+    public function test_cleanup_refuses_a_key_a_saved_media_row_uses(): void
+    {
+        $user = User::factory()->create();
+        Storage::fake('s3');
+        $media = Media::factory()->for($user)->create();
+        Storage::disk('s3')->put($media->s3_key, 'bytes');
+
+        $this->actingAs($user)
+            ->postJson('/media/cleanup', ['key' => $media->s3_key])
+            ->assertStatus(409);
+
+        Storage::disk('s3')->assertExists($media->s3_key);
+    }
+
+    public function test_cleanup_rejects_a_traversal_key_out_of_the_band(): void
+    {
+        $user = User::factory()->create();
+        $other = User::factory()->create()->currentBand();
+        Storage::fake('s3');
+        $target = "media/bands/{$other->id}/01JABCDEFGHJKMNPQRSTVWXYZ0.jpg";
+        Storage::disk('s3')->put($target, 'bytes');
+
+        $this->actingAs($user)
+            ->postJson('/media/cleanup', ['key' => "media/bands/{$user->currentBand()->id}/../{$other->id}/01JABCDEFGHJKMNPQRSTVWXYZ0.jpg"])
+            ->assertForbidden();
+
+        Storage::disk('s3')->assertExists($target);
     }
 }

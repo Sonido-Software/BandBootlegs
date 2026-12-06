@@ -8,6 +8,7 @@ use App\Jobs\TranscodeVideo;
 use App\Models\Event;
 use App\Models\Media;
 use App\Services\MediaStorage;
+use App\Support\UploadKey;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -43,7 +44,7 @@ class EventShareUploadController extends Controller
     public function store(Request $request, Event $event): RedirectResponse
     {
         $validated = $request->validate([
-            's3_key' => ['required', 'string', 'starts_with:media/events/'.$event->id.'/'],
+            's3_key' => ['required', 'string', 'regex:'.UploadKey::contrib($event->id)],
             'original_name' => ['required', 'string', 'max:255'],
             'mime' => ['required', 'string', Rule::in(Media::ALLOWED_MIMES)],
             'size' => ['required', 'integer', 'min:1'],
@@ -87,20 +88,27 @@ class EventShareUploadController extends Controller
     }
 
     /**
-     * The share token authorises the write; the key must additionally sit under
-     * this event's contrib prefix so one link can't seed another event's
-     * namespace.
+     * The share token authorises the write; the key must additionally be a
+     * contrib key of this event so one link can't reach another event's (or
+     * band's) objects.
      */
     protected function assertCanWriteKey(Request $request, string $key): void
     {
         $event = $this->currentEvent($request);
 
-        abort_unless(str_starts_with($key, "media/events/{$event->id}/"), 403);
+        abort_unless(UploadKey::matches(UploadKey::contrib($event->id), $key), 403);
     }
 
     private function currentEvent(Request $request): Event
     {
         $event = $request->route('event');
+
+        // Implicit binding only resolves parameters in the action's signature,
+        // and the trait's endpoints (multipart, cleanup, PUT) take none — so
+        // here {event:share_token} is still the raw token.
+        if (is_string($event)) {
+            $event = Event::where('share_token', $event)->first();
+        }
         abort_unless($event instanceof Event, 404);
 
         return $event;

@@ -9,6 +9,7 @@ use App\Jobs\GenerateThumbnail;
 use App\Jobs\TranscodeVideo;
 use App\Models\Media;
 use App\Services\MediaStorage;
+use App\Support\UploadKey;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -137,10 +138,7 @@ class MediaController extends Controller
      */
     protected function assertCanWriteKey(Request $request, string $key): void
     {
-        abort_unless(
-            str_starts_with($key, 'media/bands/'.$this->band($request)->id.'/'),
-            403,
-        );
+        abort_unless(UploadKey::matches(UploadKey::media($this->band($request)->id), $key), 403);
     }
 
     public function store(StoreMediaRequest $request): RedirectResponse

@@ -9,6 +9,7 @@ use App\Jobs\TranscodeVideo;
 use App\Models\EventInvite;
 use App\Models\Media;
 use App\Services\MediaStorage;
+use App\Support\UploadKey;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
@@ -112,14 +113,14 @@ class ContributionController extends Controller
     }
 
     /**
-     * The token authorises the write; the key must additionally fall under this
-     * event's contrib prefix so one link can't seed another event's namespace.
+     * The token authorises the write; the key must additionally be a contrib key
+     * of this event so one link can't reach another event's (or band's) objects.
      */
     protected function assertCanWriteKey(Request $request, string $key): void
     {
         $invite = $this->currentInvite($request);
 
-        abort_unless(str_starts_with($key, "media/events/{$invite->event_id}/"), 403);
+        abort_unless(UploadKey::matches(UploadKey::contrib($invite->event_id), $key), 403);
     }
 
     /** The invite bound to the current contribution route, guarded as usable. */

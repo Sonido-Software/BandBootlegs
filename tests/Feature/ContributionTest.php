@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Jobs\GenerateThumbnail;
 use App\Models\Event;
 use App\Models\EventInvite;
+use App\Models\Media;
 use App\Models\User;
 use Aws\Result;
 use Aws\S3\S3Client;
@@ -96,7 +97,7 @@ class ContributionTest extends TestCase
         Bus::fake();
         $invite = $this->invite();
 
-        $key = "media/events/{$invite->event_id}/contrib/photo.jpg";
+        $key = "media/events/{$invite->event_id}/contrib/01JABCDEFGHJKMNPQRSTVWXYZ0.jpg";
         Storage::disk('s3')->put($key, 'bytes');
 
         // No actingAs: this is the whole point — an anonymous contributor.
@@ -127,7 +128,7 @@ class ContributionTest extends TestCase
         Bus::fake();
         $invite = $this->invite(['revoked_at' => now()]);
 
-        $key = "media/events/{$invite->event_id}/contrib/x.jpg";
+        $key = "media/events/{$invite->event_id}/contrib/01JABCDEFGHJKMNPQRSTVWXYZ0.jpg";
         Storage::disk('s3')->put($key, 'bytes');
 
         $this->postJson(route('contribute.store', $invite->token), [
@@ -236,5 +237,84 @@ class ContributionTest extends TestCase
             ->assertForbidden();
 
         $this->assertNull($invite->fresh()->revoked_at);
+    }
+
+    public function test_cleanup_rejects_a_traversal_key_into_another_bands_media(): void
+    {
+        Storage::fake('s3');
+        $invite = $this->invite();
+        $victim = User::factory()->create()->currentBand();
+        $target = "media/bands/{$victim->id}/01JABCDEFGHJKMNPQRSTVWXYZ0.jpg";
+        Storage::disk('s3')->put($target, 'bytes');
+
+        // Starts with the event's prefix, but Flysystem resolves the `..`s.
+        $this->postJson(route('contribute.cleanup', $invite->token), [
+            'key' => "media/events/{$invite->event_id}/contrib/../../../bands/{$victim->id}/01JABCDEFGHJKMNPQRSTVWXYZ0.jpg",
+        ])->assertForbidden();
+
+        Storage::disk('s3')->assertExists($target);
+    }
+
+    public function test_share_link_cleanup_rejects_a_traversal_key_into_track_audio(): void
+    {
+        Storage::fake('s3');
+        $event = Event::factory()->shared()->create();
+        $victim = User::factory()->create()->currentBand();
+        $target = "bands/{$victim->id}/01JABCDEFGHJKMNPQRSTVWXYZ0/ch00.webm";
+        Storage::disk('s3')->put($target, 'opus');
+
+        $this->postJson("/events/share/{$event->share_token}/media/cleanup", [
+            'key' => "media/events/{$event->id}/contrib/../../../../bands/{$victim->id}/01JABCDEFGHJKMNPQRSTVWXYZ0/ch00.webm",
+        ])->assertForbidden();
+
+        Storage::disk('s3')->assertExists($target);
+    }
+
+    public function test_cleanup_refuses_a_key_a_saved_contribution_uses(): void
+    {
+        Storage::fake('s3');
+        $invite = $this->invite();
+        $key = "media/events/{$invite->event_id}/contrib/01JABCDEFGHJKMNPQRSTVWXYZ0.jpg";
+        Storage::disk('s3')->put($key, 'bytes');
+        Media::factory()->create(['band_id' => $invite->event->band_id, 'event_id' => $invite->event_id, 's3_key' => $key]);
+
+        $this->postJson(route('contribute.cleanup', $invite->token), ['key' => $key])
+            ->assertStatus(409);
+
+        Storage::disk('s3')->assertExists($key);
+    }
+
+    public function test_store_rejects_a_traversal_key(): void
+    {
+        Storage::fake('s3');
+        $invite = $this->invite();
+        $victim = User::factory()->create()->currentBand();
+        Storage::disk('s3')->put("media/bands/{$victim->id}/01JABCDEFGHJKMNPQRSTVWXYZ0.jpg", 'bytes');
+
+        $this->postJson(route('contribute.store', $invite->token), [
+            's3_key' => "media/events/{$invite->event_id}/contrib/../../../bands/{$victim->id}/01JABCDEFGHJKMNPQRSTVWXYZ0.jpg",
+            'original_name' => 'x.jpg',
+            'mime' => 'image/jpeg',
+            'size' => 5,
+        ])->assertJsonValidationErrors('s3_key');
+
+        $this->assertDatabaseCount('media', 0);
+    }
+
+    public function test_share_link_multipart_endpoints_resolve_the_event(): void
+    {
+        $event = Event::factory()->shared()->create();
+
+        $client = Mockery::mock(S3Client::class);
+        $client->shouldReceive('createMultipartUpload')->once()->andReturn(new Result(['UploadId' => 'up-1']));
+        $adapter = Mockery::mock(AwsS3V3Adapter::class);
+        $adapter->shouldReceive('getClient')->andReturn($client);
+        Storage::shouldReceive('disk')->andReturn($adapter);
+
+        // Large videos go multipart; this used to 404 because the action has
+        // no Event parameter for implicit binding to fill.
+        $this->postJson("/events/share/{$event->share_token}/media/multipart", [
+            'filename' => 'clip.mp4', 'size' => 500_000_000, 'content_type' => 'video/mp4',
+        ])->assertOk()->assertJsonPath('uploadId', 'up-1');
     }
 }

@@ -108,6 +108,10 @@ trait SignsDirectUploads
         $validated = $request->validate(['key' => ['required', 'string']]);
         $this->assertCanWriteKey($request, $validated['key']);
 
+        // Only orphans: a key a saved row points at stays put, even if the
+        // client wrongly believes its finalise failed.
+        abort_if(Media::where('s3_key', $validated['key'])->exists(), 409);
+
         $this->uploadStorage()->delete($validated['key']);
 
         return response()->noContent();

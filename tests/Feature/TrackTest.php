@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\Event;
 use App\Models\Track;
+use App\Models\TrackChannel;
 use App\Models\User;
 use Illuminate\Filesystem\AwsS3V3Adapter;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -306,7 +307,7 @@ class TrackTest extends TestCase
                 'duration_seconds' => 12.3,
                 'sample_rate' => 48000,
                 'channels' => [
-                    ['index' => 0, 'opus_key' => "bands/{$other->currentBand()->id}/g/ch00.webm", 'peaks_key' => "bands/{$other->currentBand()->id}/g/ch00.peaks.json", 'size' => 100],
+                    ['index' => 0, 'opus_key' => "bands/{$other->currentBand()->id}/01JABCDEFGHJKMNPQRSTVWXYZ0/ch00.webm", 'peaks_key' => "bands/{$other->currentBand()->id}/01JABCDEFGHJKMNPQRSTVWXYZ0/ch00.peaks.json", 'size' => 100],
                 ],
             ])
             ->assertUnprocessable()
@@ -324,7 +325,7 @@ class TrackTest extends TestCase
                 'duration_seconds' => 12.3,
                 'sample_rate' => 48000,
                 'channels' => [
-                    ['index' => 0, 'opus_key' => "bands/{$user->currentBand()->id}/g/ch00.webm", 'peaks_key' => "bands/{$user->currentBand()->id}/g/ch00.peaks.json", 'size' => 100],
+                    ['index' => 0, 'opus_key' => "bands/{$user->currentBand()->id}/01JABCDEFGHJKMNPQRSTVWXYZ0/ch00.webm", 'peaks_key' => "bands/{$user->currentBand()->id}/01JABCDEFGHJKMNPQRSTVWXYZ0/ch00.peaks.json", 'size' => 100],
                 ],
             ])
             ->assertStatus(422);
@@ -337,7 +338,7 @@ class TrackTest extends TestCase
         $user = User::factory()->create();
         Storage::fake('s3');
 
-        $group = 'GROUP1';
+        $group = '01JABCDEFGHJKMNPQRSTVWXYZ0';
         for ($i = 0; $i < 2; $i++) {
             Storage::disk('s3')->put("bands/{$user->currentBand()->id}/{$group}/ch0{$i}.webm", 'opus');
             Storage::disk('s3')->put("bands/{$user->currentBand()->id}/{$group}/ch0{$i}.peaks.json", '{"peaks":[]}');
@@ -370,8 +371,8 @@ class TrackTest extends TestCase
         $event = Event::factory()->for($user)->create();
         Storage::fake('s3');
 
-        Storage::disk('s3')->put("bands/{$user->currentBand()->id}/g/ch00.webm", 'opus');
-        Storage::disk('s3')->put("bands/{$user->currentBand()->id}/g/ch00.peaks.json", '{}');
+        Storage::disk('s3')->put("bands/{$user->currentBand()->id}/01JABCDEFGHJKMNPQRSTVWXYZ0/ch00.webm", 'opus');
+        Storage::disk('s3')->put("bands/{$user->currentBand()->id}/01JABCDEFGHJKMNPQRSTVWXYZ0/ch00.peaks.json", '{}');
 
         $this->actingAs($user)
             ->post('/tracks', [
@@ -380,7 +381,7 @@ class TrackTest extends TestCase
                 'sample_rate' => 48000,
                 'event_id' => $event->id,
                 'channels' => [
-                    ['index' => 0, 'opus_key' => "bands/{$user->currentBand()->id}/g/ch00.webm", 'peaks_key' => "bands/{$user->currentBand()->id}/g/ch00.peaks.json", 'size' => 14],
+                    ['index' => 0, 'opus_key' => "bands/{$user->currentBand()->id}/01JABCDEFGHJKMNPQRSTVWXYZ0/ch00.webm", 'peaks_key' => "bands/{$user->currentBand()->id}/01JABCDEFGHJKMNPQRSTVWXYZ0/ch00.peaks.json", 'size' => 14],
                 ],
             ])
             ->assertRedirect();
@@ -400,7 +401,7 @@ class TrackTest extends TestCase
                 'sample_rate' => 48000,
                 'event_id' => $othersEvent->id,
                 'channels' => [
-                    ['index' => 0, 'opus_key' => "bands/{$user->currentBand()->id}/g/ch00.webm", 'peaks_key' => "bands/{$user->currentBand()->id}/g/ch00.peaks.json", 'size' => 14],
+                    ['index' => 0, 'opus_key' => "bands/{$user->currentBand()->id}/01JABCDEFGHJKMNPQRSTVWXYZ0/ch00.webm", 'peaks_key' => "bands/{$user->currentBand()->id}/01JABCDEFGHJKMNPQRSTVWXYZ0/ch00.peaks.json", 'size' => 14],
                 ],
             ])
             ->assertUnprocessable()
@@ -442,7 +443,7 @@ class TrackTest extends TestCase
         $user = User::factory()->create();
         Storage::fake('s3');
 
-        $key = "bands/{$user->currentBand()->id}/orphan.wav";
+        $key = "bands/{$user->currentBand()->id}/01JABCDEFGHJKMNPQRSTVWXYZ0/ch00.webm";
         Storage::disk('s3')->put($key, 'bytes');
 
         $this->actingAs($user)
@@ -458,7 +459,7 @@ class TrackTest extends TestCase
         $other = User::factory()->create();
         Storage::fake('s3');
 
-        $key = "bands/{$other->currentBand()->id}/orphan.wav";
+        $key = "bands/{$other->currentBand()->id}/01JABCDEFGHJKMNPQRSTVWXYZ0/ch00.webm";
         Storage::disk('s3')->put($key, 'bytes');
 
         $this->actingAs($user)
@@ -524,5 +525,35 @@ class TrackTest extends TestCase
         $this->actingAs($user)
             ->postJson(route('tracks.channel-labels.event', $track), ['channel_labels' => ['A', 'B']])
             ->assertUnprocessable();
+    }
+
+    public function test_cleanup_refuses_a_key_a_saved_channel_uses(): void
+    {
+        $user = User::factory()->create();
+        Storage::fake('s3');
+        $key = "bands/{$user->currentBand()->id}/01JABCDEFGHJKMNPQRSTVWXYZ0/ch00.webm";
+        Storage::disk('s3')->put($key, 'opus');
+        TrackChannel::factory()->for(Track::factory()->for($user))->create(['s3_key' => $key]);
+
+        $this->actingAs($user)
+            ->postJson('/tracks/cleanup', ['key' => $key])
+            ->assertStatus(409);
+
+        Storage::disk('s3')->assertExists($key);
+    }
+
+    public function test_cleanup_rejects_a_traversal_key_out_of_the_band(): void
+    {
+        $user = User::factory()->create();
+        $other = User::factory()->create()->currentBand();
+        Storage::fake('s3');
+        $target = "bands/{$other->id}/01JABCDEFGHJKMNPQRSTVWXYZ0/ch00.webm";
+        Storage::disk('s3')->put($target, 'opus');
+
+        $this->actingAs($user)
+            ->postJson('/tracks/cleanup', ['key' => "bands/{$user->currentBand()->id}/../{$other->id}/01JABCDEFGHJKMNPQRSTVWXYZ0/ch00.webm"])
+            ->assertForbidden();
+
+        Storage::disk('s3')->assertExists($target);
     }
 }

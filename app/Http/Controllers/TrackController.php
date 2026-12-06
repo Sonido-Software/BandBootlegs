@@ -10,6 +10,7 @@ use App\Models\Track;
 use App\Models\TrackChannel;
 use App\Services\TrackStorage;
 use App\Support\TrackPresenter;
+use App\Support\UploadKey;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Http\JsonResponse;
@@ -398,6 +399,13 @@ class TrackController extends Controller
         $validated = $request->validate(['key' => ['required', 'string']]);
         $this->assertOwnsKey($request, $validated['key']);
 
+        // Only orphans: a key a saved channel points at stays put, even if the
+        // client wrongly believes its finalise failed.
+        abort_if(
+            TrackChannel::where('s3_key', $validated['key'])->orWhere('peaks_s3_key', $validated['key'])->exists(),
+            409,
+        );
+
         $this->storage->delete($validated['key']);
 
         return response()->noContent();
@@ -410,7 +418,7 @@ class TrackController extends Controller
      */
     private function assertOwnsKey(Request $request, string $key): void
     {
-        abort_unless(str_starts_with($key, 'bands/'.$this->band($request)->id.'/'), 403);
+        abort_unless(UploadKey::matches(UploadKey::channel($this->band($request)->id), $key), 403);
     }
 
     public function uploadPut(Request $request): \Illuminate\Http\Response

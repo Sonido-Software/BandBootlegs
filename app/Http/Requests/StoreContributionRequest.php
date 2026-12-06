@@ -4,6 +4,7 @@ namespace App\Http\Requests;
 
 use App\Models\EventInvite;
 use App\Models\Media;
+use App\Support\UploadKey;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -25,7 +26,7 @@ class StoreContributionRequest extends FormRequest
         $invite = $this->route('invite');
 
         return [
-            's3_key' => ['required', 'string', 'starts_with:media/events/'.$invite->event_id.'/'],
+            's3_key' => ['required', 'string', 'regex:'.UploadKey::contrib($invite->event_id)],
             'original_name' => ['required', 'string', 'max:255'],
             'mime' => ['required', 'string', Rule::in(Media::ALLOWED_MIMES)],
             'size' => ['required', 'integer', 'min:1'],
