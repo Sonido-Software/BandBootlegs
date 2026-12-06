@@ -22,6 +22,9 @@ class GenerateThumbnail implements ShouldQueue
 
     public int $timeout = 120;
 
+    /** The media may be deleted before this runs; then there's nothing to do. */
+    public bool $deleteWhenMissingModels = true;
+
     public function __construct(public Media $media) {}
 
     public function handle(MediaStorage $storage): void
@@ -63,6 +66,10 @@ class GenerateThumbnail implements ShouldQueue
 
         $thumbKey = $storage->thumbKeyFor($this->media->s3_key);
         $storage->putContents($thumbKey, $jpeg);
+
+        if (! $this->stillExists($storage, [$thumbKey])) {
+            return;
+        }
 
         $this->media->update([
             'thumb_key' => $thumbKey,
@@ -115,10 +122,34 @@ class GenerateThumbnail implements ShouldQueue
             $thumbKey = $storage->thumbKeyFor($this->media->s3_key);
             $storage->putContents($thumbKey, $jpeg);
 
+            if (! $this->stillExists($storage, [$thumbKey])) {
+                return;
+            }
+
             $this->media->update(['thumb_key' => $thumbKey]);
         } finally {
             @unlink($tmp);
         }
+    }
+
+    /**
+     * Whether the media row survived the work. If it was deleted meanwhile,
+     * destroy() couldn't know about the objects just written, so remove them
+     * here rather than orphan them.
+     *
+     * @param  list<string>  $written
+     */
+    private function stillExists(MediaStorage $storage, array $written): bool
+    {
+        if (Media::whereKey($this->media->getKey())->exists()) {
+            return true;
+        }
+
+        foreach ($written as $key) {
+            $storage->delete($key);
+        }
+
+        return false;
     }
 
     /**

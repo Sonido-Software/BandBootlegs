@@ -21,6 +21,17 @@ class Media extends Model
     }
 
     /**
+     * Every bucket object this item owns: the original plus its derived
+     * playback rendition and thumbnail.
+     *
+     * @return list<string>
+     */
+    public function storageKeys(): array
+    {
+        return array_values(array_filter([$this->s3_key, $this->playback_key, $this->thumb_key]));
+    }
+
+    /**
      * MIME types accepted for upload. Images and the web-playable video
      * containers; the allowlist is the single source of truth for both the
      * upload-URL and store requests.

@@ -482,20 +482,10 @@ class TrackController extends Controller
     {
         $this->authorize('delete', $track);
 
-        // Source WAV only exists between upload finalize and transcode; clear
-        // it (and its legacy sibling peaks JSON) if it's still around.
-        if ($track->s3_key !== null) {
-            $this->storage->delete($track->s3_key);
-            $this->storage->delete($this->storage->peaksKey($track));
-        }
-
-        // Per-channel Opus and peaks blobs. The DB rows cascade on track
-        // delete; storage cleanup is best-effort and survives a missing key.
-        foreach ($track->channels as $channel) {
-            $this->storage->delete($channel->s3_key);
-            if ($channel->peaks_s3_key !== null) {
-                $this->storage->delete($channel->peaks_s3_key);
-            }
+        // Channel rows cascade on track delete; storage cleanup is
+        // best-effort and survives a missing key.
+        foreach ($track->storageKeys() as $key) {
+            $this->storage->delete($key);
         }
 
         $track->delete();

@@ -44,6 +44,9 @@ class TranscodeVideo implements ShouldQueue
 
     public int $tries = 2;
 
+    /** The media may be deleted before this runs; then there's nothing to do. */
+    public bool $deleteWhenMissingModels = true;
+
     public function __construct(public Media $media) {}
 
     public function handle(MediaStorage $storage): void
@@ -90,6 +93,17 @@ class TranscodeVideo implements ShouldQueue
                 $thumbKey = $storage->thumbKeyFor($this->media->s3_key);
                 $storage->putContents($thumbKey, (string) file_get_contents($poster));
                 $update['thumb_key'] = $thumbKey;
+            }
+
+            // Deleted mid-transcode (which can take many minutes): destroy()
+            // ran before these keys existed, so remove what was just written.
+            if (! Media::whereKey($this->media->getKey())->exists()) {
+                $storage->delete($playbackKey);
+                if (isset($update['thumb_key'])) {
+                    $storage->delete($update['thumb_key']);
+                }
+
+                return;
             }
 
             $this->media->update($update);

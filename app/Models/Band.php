@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Jobs\DeleteStoredObjects;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
@@ -19,6 +20,22 @@ class Band extends Model
     public const ROLE_OWNER = 'owner';
 
     public const ROLE_MEMBER = 'member';
+
+    protected static function booted(): void
+    {
+        // Tracks and media go with the band through FK cascades, which fire no
+        // model events, so their bucket objects have to be collected here
+        // while the rows still exist.
+        static::deleting(function (Band $band) {
+            $keys = $band->tracks()->with('channels')->get()->flatMap->storageKeys()
+                ->merge($band->media()->get()->flatMap->storageKeys())
+                ->values()->all();
+
+            foreach (array_chunk($keys, 500) as $chunk) {
+                DeleteStoredObjects::dispatch($chunk);
+            }
+        });
+    }
 
     protected $fillable = ['name', 'share_token', 'invite_token'];
 

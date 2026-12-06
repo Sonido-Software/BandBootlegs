@@ -4,9 +4,13 @@ namespace Tests\Feature;
 
 use App\Models\Band;
 use App\Models\Event;
+use App\Models\EventInvite;
+use App\Models\Media;
 use App\Models\Track;
+use App\Models\TrackChannel;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Storage;
 use Tests\TestCase;
 
 class BandTest extends TestCase
@@ -156,5 +160,62 @@ class BandTest extends TestCase
         $this->assertModelExists($band);
         $this->assertNull($event->fresh()->user_id);
         $this->assertTrue($member->fresh()->ownsBand($band));
+    }
+
+    public function test_deleting_a_band_deletes_its_stored_objects(): void
+    {
+        Storage::fake('s3');
+        $user = User::factory()->create();
+        $band = $user->currentBand();
+        $track = Track::factory()->for($user)->create(['s3_key' => null]);
+        $channel = TrackChannel::factory()->for($track)->create([
+            's3_key' => "bands/{$band->id}/01JABCDEFGHJKMNPQRSTVWXYZ0/ch00.webm",
+            'peaks_s3_key' => "bands/{$band->id}/01JABCDEFGHJKMNPQRSTVWXYZ0/ch00.peaks.json",
+        ]);
+        $media = Media::factory()->for($user)->create(['thumb_key' => "media/bands/{$band->id}/thumbs/01JABCDEFGHJKMNPQRSTVWXYZ0.jpg"]);
+        $keys = [$channel->s3_key, $channel->peaks_s3_key, $media->s3_key, $media->thumb_key];
+        foreach ($keys as $key) {
+            Storage::disk('s3')->put($key, 'bytes');
+        }
+
+        // The band's rows go by FK cascade, so its objects must be purged
+        // from the deleting hook rather than per-row model events.
+        $user->delete();
+
+        $this->assertModelMissing($band);
+        foreach ($keys as $key) {
+            Storage::disk('s3')->assertMissing($key);
+        }
+    }
+
+    public function test_an_owner_leaving_promotes_no_one_while_another_owner_remains(): void
+    {
+        $owner = User::factory()->create();
+        $band = $owner->currentBand();
+        $coOwner = User::factory()->create();
+        $member = User::factory()->create();
+        // The member joined first, so they're the one a blind promotion picks.
+        $band->members()->attach($member->id, ['role' => Band::ROLE_MEMBER]);
+        $this->travel(1)->minute();
+        $band->members()->attach($coOwner->id, ['role' => Band::ROLE_OWNER]);
+
+        $owner->delete();
+
+        $this->assertFalse($member->fresh()->ownsBand($band));
+        $this->assertTrue($coOwner->fresh()->ownsBand($band));
+    }
+
+    public function test_contribution_links_outlive_the_bandmate_who_made_them(): void
+    {
+        $owner = User::factory()->create();
+        $band = $owner->currentBand();
+        $member = User::factory()->create();
+        $band->members()->attach($member->id, ['role' => Band::ROLE_MEMBER]);
+        $event = Event::factory()->for($owner)->create();
+        $invite = EventInvite::factory()->for($event)->create(['created_by' => $member->id]);
+
+        $member->delete();
+
+        $this->assertNull($invite->fresh()->created_by);
     }
 }

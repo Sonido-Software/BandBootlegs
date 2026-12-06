@@ -19,6 +19,26 @@ class Track extends Model
         static::deleting(fn (Track $track) => $track->collections()->detach());
     }
 
+    /**
+     * Every bucket object this track owns: each channel's Opus and peaks, plus
+     * a legacy source WAV and its sibling peaks JSON if one is still around.
+     *
+     * @return list<string>
+     */
+    public function storageKeys(): array
+    {
+        $keys = $this->s3_key !== null
+            ? [$this->s3_key, preg_replace('/\.wav$/i', '.peaks.json', $this->s3_key)]
+            : [];
+
+        foreach ($this->channels as $channel) {
+            $keys[] = $channel->s3_key;
+            $keys[] = $channel->peaks_s3_key;
+        }
+
+        return array_values(array_unique(array_filter($keys)));
+    }
+
     protected $fillable = [
         'band_id',
         'user_id',

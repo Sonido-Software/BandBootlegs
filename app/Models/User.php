@@ -26,7 +26,7 @@ class User extends Authenticatable implements MustVerifyEmail
     protected static function booted(): void
     {
         // A band outlives the account unless the account was its only member;
-        // an owner leaving hands the band to its longest-standing member.
+        // its last owner leaving hands the band to its longest-standing member.
         static::deleting(function (User $user) {
             foreach ($user->bands()->withCount('members')->get() as $band) {
                 if ($band->members_count === 1) {
@@ -35,7 +35,9 @@ class User extends Authenticatable implements MustVerifyEmail
                     continue;
                 }
 
-                if ($band->pivot->role === Band::ROLE_OWNER) {
+                $otherOwner = $band->owners()->where('users.id', '!=', $user->id)->exists();
+
+                if ($band->pivot->role === Band::ROLE_OWNER && ! $otherOwner) {
                     $band->members()
                         ->wherePivot('user_id', '!=', $user->id)
                         ->orderByPivot('created_at')

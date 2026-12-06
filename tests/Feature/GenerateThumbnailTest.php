@@ -57,4 +57,20 @@ class GenerateThumbnailTest extends TestCase
 
         return (string) ob_get_clean();
     }
+
+    public function test_it_removes_its_thumbnail_when_the_media_was_deleted_meanwhile(): void
+    {
+        Storage::fake('s3');
+        $user = User::factory()->create();
+        $media = Media::factory()->for($user)->create(['kind' => 'image', 'thumb_key' => null]);
+        Storage::disk('s3')->put($media->s3_key, $this->jpegBytes(100, 100));
+        $storage = app(MediaStorage::class);
+
+        // Deleted after the job was queued but before it wrote the thumbnail.
+        Media::whereKey($media->id)->delete();
+
+        (new GenerateThumbnail($media))->handle($storage);
+
+        Storage::disk('s3')->assertMissing($storage->thumbKeyFor($media->s3_key));
+    }
 }

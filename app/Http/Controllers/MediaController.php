@@ -210,12 +210,8 @@ class MediaController extends Controller
     {
         $this->authorize('delete', $media);
 
-        $this->storage->delete($media->s3_key);
-        if ($media->playback_key) {
-            $this->storage->delete($media->playback_key);
-        }
-        if ($media->thumb_key) {
-            $this->storage->delete($media->thumb_key);
+        foreach ($media->storageKeys() as $key) {
+            $this->storage->delete($key);
         }
         $media->delete();
 

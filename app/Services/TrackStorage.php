@@ -3,7 +3,6 @@
 namespace App\Services;
 
 use App\Models\Band;
-use App\Models\Track;
 use App\Models\TrackChannel;
 use App\Services\Concerns\InteractsWithS3;
 use Illuminate\Filesystem\AwsS3V3Adapter;
@@ -90,22 +89,6 @@ class TrackStorage
     public function streamCrossOrigin(): string
     {
         return $this->isS3() ? 'anonymous' : 'use-credentials';
-    }
-
-    /**
-     * Storage key for the (legacy, pre-transcode) sibling peaks JSON. Still
-     * referenced by Track destroy() to clean up artifacts of a track that was
-     * deleted before the transcode finished — once a track has channel rows,
-     * its s3_key is null and this method isn't called.
-     */
-    public function peaksKey(Track $track): string
-    {
-        return $this->peaksKeyFor($track->s3_key);
-    }
-
-    public function peaksKeyFor(string $wavKey): string
-    {
-        return preg_replace('/\.wav$/i', '.peaks.json', $wavKey);
     }
 
     /**
