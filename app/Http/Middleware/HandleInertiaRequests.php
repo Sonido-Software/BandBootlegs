@@ -42,7 +42,8 @@ class HandleInertiaRequests extends Middleware
                     // The band switcher's list and current pick.
                     'bands' => $user?->bands()->get(['bands.id', 'bands.name'])
                         ->map(fn ($b) => ['id' => $b->id, 'name' => $b->name]),
-                    'band' => $band ? ['id' => $band->id, 'name' => $band->name] : null,
+                    // owner gates the band menu's invite item (minting the link is owner-only).
+                    'band' => $band ? ['id' => $band->id, 'name' => $band->name, 'owner' => $user->ownsBand($band)] : null,
                     // The user menu links here; share_token itself stays hidden on the model.
                     'publicPageUrl' => $band?->share_token
                         ? route('profile.shared', $band->share_token)

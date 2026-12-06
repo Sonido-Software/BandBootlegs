@@ -100,7 +100,7 @@ const hasMenu = (m) => props.canManage || m.id === me.value;
                 </template>
             </Card>
 
-            <Card>
+            <Card id="members">
                 <template #content>
                     <section>
                         <header class="header">

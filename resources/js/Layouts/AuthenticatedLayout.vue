@@ -53,6 +53,9 @@ const bandItems = computed(() => [
     })),
     { separator: true },
     { label: 'Band settings', icon: 'pi pi-cog', command: () => router.visit(route('bands.edit')) },
+    ...(band.value?.owner
+        ? [{ label: 'Invite bandmates', icon: 'pi pi-user-plus', command: () => router.visit(route('bands.edit') + '#members') }]
+        : []),
     { label: 'New band…', icon: 'pi pi-plus', command: () => { newBandOpen.value = true; } },
 ]);
 
@@ -73,6 +76,9 @@ onBeforeUnmount(() => phoneQuery?.removeEventListener('change', onPhoneChange));
 const userMenu = ref(null);
 const userMenuItems = computed(() => [
     ...(isPhone.value ? [{ label: band.value?.name ?? 'Band', items: bandItems.value }, { separator: true }] : []),
+    // The bar shows only the avatar, so the menu says who's signed in.
+    { label: page.props.auth.user.name, disabled: true, class: 'user-menu-who' },
+    { separator: true },
     page.props.auth.publicPageUrl
         ? { label: 'Public page', icon: 'pi pi-globe', url: page.props.auth.publicPageUrl, target: '_blank' }
         : { label: 'Public page', icon: 'pi pi-globe', command: () => router.visit(route('bands.edit') + '#public-page') },
@@ -122,17 +128,20 @@ const onCreate = (kind) => {
                     <img class="brand-logo" src="/images/logo.png" alt="Band Bootlegs" />
                 </Link>
 
-                <Button
-                    text
-                    severity="secondary"
+                <!-- The slash ties the band to the logo: it's the context you're in, not a nav item. -->
+                <span class="band-slash lg-only" aria-hidden="true">/</span>
+                <button
+                    type="button"
                     class="band-button lg-only"
                     aria-haspopup="true"
                     aria-controls="band-menu"
+                    :aria-label="`Band: ${band?.name ?? ''}. Switch band`"
                     @click="(e) => bandMenu.toggle(e)"
                 >
+                    <Avatar :label="initials(band?.name)" class="band-avatar" />
                     <span class="band-name">{{ band?.name }}</span>
-                    <i class="pi pi-chevron-down" />
-                </Button>
+                    <i class="pi pi-chevron-down" aria-hidden="true" />
+                </button>
 
                 <nav class="primary-nav lg-only" aria-label="Main">
                     <Link
@@ -148,11 +157,17 @@ const onCreate = (kind) => {
                 <span class="spacer" />
 
                 <Button class="lg-only" icon="pi pi-plus" label="New" aria-haspopup="true" @click="(e) => newPopover.toggle(e)" />
-                <Button text class="user-button lg-only" @click="(e) => userMenu.toggle(e)" :aria-label="page.props.auth.user.name" aria-haspopup="true" aria-controls="user-menu">
+                <button
+                    type="button"
+                    class="user-button lg-only"
+                    :aria-label="`Account: ${page.props.auth.user.name}`"
+                    :title="page.props.auth.user.name"
+                    aria-haspopup="true"
+                    aria-controls="user-menu"
+                    @click="(e) => userMenu.toggle(e)"
+                >
                     <Avatar :label="initials(page.props.auth.user.name)" shape="circle" />
-                    <span class="user-name">{{ page.props.auth.user.name }}</span>
-                    <i class="pi pi-chevron-down" />
-                </Button>
+                </button>
             </div>
         </header>
 
@@ -231,13 +246,13 @@ const onCreate = (kind) => {
     padding: 0.6rem 1.5rem;
     display: flex;
     align-items: center;
-    gap: 1.5rem;
+    gap: 1rem;
     min-height: 3.5rem;
 }
 .brand { display: flex; align-items: center; min-width: 0; }
 .brand-logo { height: 2rem; width: auto; max-width: 100%; display: block; }
 :global(.dark) .brand-logo { content: url('/images/logo-dark.png'); }
-.primary-nav { display: flex; gap: 0.25rem; }
+.primary-nav { display: flex; gap: 0.25rem; margin-left: 1rem; }
 .nav-link {
     padding: 0.45rem 0.8rem;
     border-radius: 6px;
@@ -248,14 +263,40 @@ const onCreate = (kind) => {
 .nav-link:hover { color: var(--p-text-color); background: var(--p-content-hover-background); }
 .nav-link.on { color: var(--p-primary-color); }
 .spacer { flex: 1; }
-.band-button { white-space: nowrap; margin-left: -0.75rem; max-width: 16rem; }
-.band-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; margin-right: 0.4rem; }
+.band-slash { color: var(--p-content-border-color); font-size: 1.5rem; font-weight: 300; margin: 0 -0.25rem; }
+.band-button {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    max-width: 16rem;
+    padding: 0.3rem 0.5rem;
+    border: 0;
+    border-radius: 6px;
+    background: none;
+    font: inherit;
+    color: var(--p-text-color);
+    white-space: nowrap;
+    cursor: pointer;
+}
+.band-button:hover { background: var(--p-content-hover-background); }
+.band-button .pi { font-size: 0.75rem; color: var(--p-text-muted-color); }
+.band-avatar { width: 1.75rem; height: 1.75rem; font-size: 0.75rem; font-weight: 600; flex-shrink: 0; }
+.band-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; }
 .new-band { display: flex; flex-direction: column; gap: 0.75rem; }
 .new-band p { margin: 0; color: var(--p-text-muted-color); font-size: 0.875rem; }
 .new-band .error { color: var(--p-red-500); }
 .new-band-actions { display: flex; justify-content: flex-end; gap: 0.5rem; }
-.user-button { white-space: nowrap; }
-.user-name { margin: 0 0.5rem; font-weight: 500; }
+.user-button {
+    display: inline-flex;
+    padding: 0;
+    border: 0;
+    border-radius: 50%;
+    background: none;
+    cursor: pointer;
+}
+.user-button:hover :deep(.p-avatar), .user-button:focus-visible :deep(.p-avatar) { outline: 2px solid var(--p-content-border-color); outline-offset: 2px; }
+:global(.user-menu-who.p-disabled) { opacity: 1; }
+:global(.user-menu-who .p-menu-item-label) { font-weight: 600; color: var(--p-text-color); }
 .back {
     display: inline-flex;
     align-items: center;
