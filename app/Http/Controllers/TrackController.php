@@ -444,6 +444,15 @@ class TrackController extends Controller
         $band = $this->band($request);
         $channels = $data['channels'];
 
+        // A key keeps its original band's prefix after a transfer, so the
+        // prefix alone mustn't let that band claim a saved track's objects.
+        $keys = [...array_column($channels, 'opus_key'), ...array_column($channels, 'peaks_key')];
+        abort_if(
+            TrackChannel::whereIn('s3_key', $keys)->orWhereIn('peaks_s3_key', $keys)->exists(),
+            409,
+            'This upload is already saved.',
+        );
+
         foreach ($channels as $c) {
             abort_unless($this->storage->exists($c['opus_key']), 422, 'A channel upload is missing in storage.');
             abort_unless($this->storage->exists($c['peaks_key']), 422, 'A channel peaks file is missing in storage.');

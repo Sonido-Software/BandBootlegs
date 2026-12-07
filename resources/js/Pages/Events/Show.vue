@@ -28,6 +28,8 @@ import SplitBeforeUploadDialog from '@/Components/SplitBeforeUploadDialog.vue';
 import StitchedSplitDialog from '@/Components/StitchedSplitDialog.vue';
 import QrPosterDialog from '@/Components/QrPosterDialog.vue';
 import AddToCollectionMenu from '@/Components/AddToCollectionMenu.vue';
+import TransferToBandDialog from '@/Components/TransferToBandDialog.vue';
+import { useBandTransfer } from '@/composables/useBandTransfer';
 import { useNewActions } from '@/lib/newActions';
 
 const props = defineProps({
@@ -47,6 +49,7 @@ const Layout = props.canEdit ? AuthenticatedLayout : PublicLayout;
 // viewers don't have destructive actions.
 const toast = useToast();
 const confirm = props.canEdit ? useConfirm() : null;
+const { canTransfer, transferTarget, openTransfer } = useBandTransfer();
 
 const options = computed(() => typeOptions(props.types));
 const tracks = computed(() => props.event.tracks ?? []);
@@ -137,10 +140,13 @@ const shareMenuItems = computed(() => [
     { label: 'Stop sharing', icon: 'pi pi-times', command: unshare },
 ]);
 const moreMenu = ref(null);
-const moreMenuItems = [
+const moreMenuItems = computed(() => [
     { label: 'Edit event', icon: 'pi pi-pencil', command: () => { showEdit.value = true; } },
+    ...(canTransfer.value
+        ? [{ label: 'Move to another band', icon: 'pi pi-arrow-right-arrow-left', command: () => openTransfer('event', props.event) }]
+        : []),
     { label: 'Delete event', icon: 'pi pi-trash', class: 'menu-danger', command: () => confirmDeleteEvent() },
-];
+]);
 
 // --- Assigning tracks --------------------------------------------------------
 const showAddTracks = ref(false);
@@ -383,6 +389,11 @@ const stepLightbox = (delta) => {
     const next = media.value[lightboxIndex.value + delta];
     if (next) openLightbox(next);
 };
+const transferFromLightbox = () => {
+    const item = lightbox.value;
+    lightbox.value = null;
+    openTransfer('media', item);
+};
 const onLightboxKey = (e) => {
     if (!lightbox.value || e.target.closest?.('input, textarea')) return;
     if (e.key === 'ArrowLeft') { e.preventDefault(); stepLightbox(-1); }
@@ -423,6 +434,7 @@ const rotateVideo = (direction) => {
     <Head :title="event.name" />
     <Toast />
     <ConfirmDialog v-if="canEdit" />
+    <TransferToBandDialog v-if="canEdit" v-model:target="transferTarget" />
     <SplitBeforeUploadDialog
         v-if="canEdit"
         v-model:visible="trackSplitDialogVisible"
@@ -528,6 +540,7 @@ const rotateVideo = (direction) => {
                                     <Link :href="track.show_url" class="track-link">{{ track.name }}</Link>
                                     <span v-if="formatDuration(track.duration_seconds)" class="track-dur">{{ formatDuration(track.duration_seconds) }}</span>
                                     <AddToCollectionMenu v-if="canEdit" type="track" :ids="[track.id]" text rounded size="small" />
+                                    <Button v-if="canEdit && canTransfer" icon="pi pi-arrow-right-arrow-left" severity="secondary" text rounded size="small" aria-label="Move to another band" title="Move to another band" @click="openTransfer('track', track)" />
                                     <Button v-if="canEdit" icon="pi pi-times" severity="secondary" text rounded size="small" aria-label="Remove from event" @click="removeTrack(track)" />
                                 </div>
                                 <Tag v-if="!track.ready" severity="warn" value="Processing" />
@@ -581,6 +594,7 @@ const rotateVideo = (direction) => {
                             <template v-if="canEdit">
                                 <AddToCollectionMenu type="media" :ids="[item.id]" text rounded size="small" />
                                 <Button icon="pi pi-share-alt" severity="secondary" text rounded size="small" aria-label="Share" @click="shareMedia(item)" />
+                                <Button v-if="canTransfer" icon="pi pi-arrow-right-arrow-left" severity="secondary" text rounded size="small" aria-label="Move to another band" title="Move to another band" @click="openTransfer('media', item)" />
                                 <Button icon="pi pi-trash" severity="danger" text rounded size="small" aria-label="Delete" @click="confirmDeleteMedia(item)" />
                             </template>
                         </div>
@@ -688,6 +702,7 @@ const rotateVideo = (direction) => {
                 </div>
                 <div v-if="canEdit" class="lightbox-toolbar">
                     <AddToCollectionMenu type="media" :ids="[lightbox.id]" text rounded severity="secondary" />
+                    <Button v-if="canTransfer" icon="pi pi-arrow-right-arrow-left" severity="secondary" text rounded aria-label="Move to another band" title="Move to another band" @click="transferFromLightbox" />
                 </div>
                 <Button v-if="hasPrev" class="lightbox-nav lightbox-prev" icon="pi pi-chevron-left" text rounded severity="secondary" aria-label="Previous" @click="stepLightbox(-1)" />
                 <Button v-if="hasNext" class="lightbox-nav lightbox-next" icon="pi pi-chevron-right" text rounded severity="secondary" aria-label="Next" @click="stepLightbox(1)" />

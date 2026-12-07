@@ -15,6 +15,8 @@ import { useToast } from 'primevue/usetoast';
 import ConfirmDialog from 'primevue/confirmdialog';
 import { useConfirm } from 'primevue/useconfirm';
 import AddToCollectionMenu from '@/Components/AddToCollectionMenu.vue';
+import TransferToBandDialog from '@/Components/TransferToBandDialog.vue';
+import { useBandTransfer } from '@/composables/useBandTransfer';
 import LibraryTabs from '@/Components/LibraryTabs.vue';
 import { useS3Upload } from '@/composables/useS3Upload';
 import { useNewActions } from '@/lib/newActions';
@@ -36,6 +38,7 @@ const noun = computed(() => isVideo.value ? 'video' : 'photo');
 
 const confirm = useConfirm();
 const toast = useToast();
+const { canTransfer, transferTarget, openTransfer } = useBandTransfer();
 
 const formatBytes = (n) => {
     if (n == null) return '—';
@@ -133,6 +136,11 @@ const deleteFromLightbox = () => {
     lightbox.value = null;
     confirmDelete(item);
 };
+const transferFromLightbox = () => {
+    const item = lightbox.value;
+    lightbox.value = null;
+    openTransfer('media', item);
+};
 const onLightboxKey = (e) => {
     if (!lightbox.value || e.target.closest?.('input, textarea')) return;
     if (e.key === 'ArrowLeft') { e.preventDefault(); stepLightbox(-1); }
@@ -146,6 +154,7 @@ onUnmounted(() => window.removeEventListener('keydown', onLightboxKey));
     <Head :title="isVideo ? 'Library · Videos' : 'Library · Photos'" />
     <Toast />
     <ConfirmDialog />
+    <TransferToBandDialog v-model:target="transferTarget" />
     <AuthenticatedLayout>
         <template #header>
             <div class="header-row">
@@ -234,12 +243,13 @@ onUnmounted(() => window.removeEventListener('keydown', onLightboxKey));
                         <Column field="created_at" header="Uploaded" sortable headerClass="lg-only" bodyClass="lg-only">
                             <template #body="{ data }">{{ formatDate(data.created_at) }}</template>
                         </Column>
-                        <Column header="" style="width: 11rem; text-align: right" bodyClass="actions-cell">
+                        <Column header="" style="width: 13.5rem; text-align: right" bodyClass="actions-cell">
                             <template #body="{ data }">
                                 <AddToCollectionMenu type="media" :ids="[data.id]" text rounded severity="secondary" />
                                 <a :href="data.download_url" :download="data.name" class="dl-link" aria-label="Download">
                                     <Button icon="pi pi-download" severity="secondary" text rounded tabindex="-1" />
                                 </a>
+                                <Button v-if="canTransfer" class="row-transfer" icon="pi pi-arrow-right-arrow-left" severity="secondary" text rounded aria-label="Move to another band" title="Move to another band" @click="openTransfer('media', data)" />
                                 <Button icon="pi pi-trash" severity="danger" text rounded aria-label="Delete" @click="confirmDelete(data)" />
                             </template>
                         </Column>
@@ -257,6 +267,7 @@ onUnmounted(() => window.removeEventListener('keydown', onLightboxKey));
                             <Button icon="pi pi-download" severity="secondary" text rounded size="small" tabindex="-1" />
                         </a>
                         <AddToCollectionMenu type="media" :ids="[item.id]" text rounded size="small" />
+                        <Button v-if="canTransfer" icon="pi pi-arrow-right-arrow-left" severity="secondary" text rounded size="small" aria-label="Move to another band" title="Move to another band" @click="openTransfer('media', item)" />
                         <Button icon="pi pi-trash" severity="danger" text rounded size="small" aria-label="Delete" @click="confirmDelete(item)" />
                     </div>
                     <Link v-if="item.event" :href="route('events.show', item.event.id)" class="tile-event" :title="item.event.name">{{ item.event.name }}</Link>
@@ -271,6 +282,7 @@ onUnmounted(() => window.removeEventListener('keydown', onLightboxKey));
                     <a :href="lightbox.download_url" :download="lightbox.name" class="dl-link" aria-label="Download">
                         <Button icon="pi pi-download" text rounded severity="secondary" tabindex="-1" />
                     </a>
+                    <Button v-if="canTransfer" icon="pi pi-arrow-right-arrow-left" severity="secondary" text rounded aria-label="Move to another band" title="Move to another band" @click="transferFromLightbox" />
                     <Button icon="pi pi-trash" text rounded severity="secondary" aria-label="Delete" @click="deleteFromLightbox" />
                 </div>
                 <Button v-if="hasPrev" class="lightbox-nav lightbox-prev" icon="pi pi-chevron-left" text rounded severity="secondary" aria-label="Previous" @click="stepLightbox(-1)" />
@@ -323,6 +335,8 @@ onUnmounted(() => window.removeEventListener('keydown', onLightboxKey));
     :deep(.lg-only) { display: none; }
     .row-meta.sm-only { display: flex; }
     :deep(.actions-cell) { width: auto !important; white-space: nowrap; }
+    /* Narrow rows: the lightbox toolbar has this one too. */
+    .row-transfer { display: none; }
     .photo-grid { grid-template-columns: repeat(3, 1fr); gap: 0.35rem; }
     /* No hover on touch: download, collect and delete live in the lightbox toolbar. */
     .tile-actions, .tile-event { display: none; }

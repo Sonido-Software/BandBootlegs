@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\BandController;
 use App\Http\Controllers\BandMemberController;
+use App\Http\Controllers\BandTransferController;
 use App\Http\Controllers\ChannelTemplateController;
 use App\Http\Controllers\CollectionController;
 use App\Http\Controllers\ContributionController;
@@ -114,6 +115,11 @@ Route::middleware('auth')->group(function () {
     Route::delete('/bands/{band}/invite', [BandMemberController::class, 'destroyInvite'])->name('bands.invite.destroy');
     Route::patch('/bands/{band}/members/{member}', [BandMemberController::class, 'updateRole'])->name('bands.members.update');
     Route::delete('/bands/{band}/members/{member}', [BandMemberController::class, 'destroy'])->name('bands.members.destroy');
+
+    // Move content to another of the user's bands.
+    Route::post('/tracks/{track}/transfer', [BandTransferController::class, 'track'])->name('tracks.transfer');
+    Route::post('/media/{media}/transfer', [BandTransferController::class, 'media'])->name('media.transfer');
+    Route::post('/events/{event}/transfer', [BandTransferController::class, 'event'])->name('events.transfer');
 });
 
 Route::middleware('auth')->group(function () {

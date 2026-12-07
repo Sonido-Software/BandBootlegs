@@ -19,6 +19,8 @@ import { useConfirm } from 'primevue/useconfirm';
 import SplitBeforeUploadDialog from '@/Components/SplitBeforeUploadDialog.vue';
 import StitchedSplitDialog from '@/Components/StitchedSplitDialog.vue';
 import AddToCollectionMenu from '@/Components/AddToCollectionMenu.vue';
+import TransferToBandDialog from '@/Components/TransferToBandDialog.vue';
+import { useBandTransfer } from '@/composables/useBandTransfer';
 import LibraryTabs from '@/Components/LibraryTabs.vue';
 import { useNewActions } from '@/lib/newActions';
 import { useSplitBeforeUpload } from '@/composables/useSplitBeforeUpload.js';
@@ -58,6 +60,7 @@ const fileInput = ref(null);
 const uploads = ref([]);
 const toast = useToast();
 const confirm = useConfirm();
+const { canTransfer, transferTarget, openTransfer } = useBandTransfer();
 
 const formatBytes = (n) => {
     if (n == null) return '—';
@@ -240,6 +243,7 @@ const submitRename = async () => {
     <Head title="Library · Tracks" />
     <Toast />
     <ConfirmDialog />
+    <TransferToBandDialog v-model:target="transferTarget" />
     <SplitBeforeUploadDialog
         v-model:visible="splitDialogVisible"
         :file="pendingSplitFile"
@@ -347,6 +351,7 @@ const submitRename = async () => {
                             <template #body="{ data }">
                                 <AddToCollectionMenu type="track" :ids="[data.id]" text rounded severity="secondary" />
                                 <Button icon="pi pi-pencil" severity="secondary" text rounded aria-label="Rename" @click="openRename(data)" />
+                                <Button v-if="canTransfer" icon="pi pi-arrow-right-arrow-left" severity="secondary" text rounded aria-label="Move to another band" title="Move to another band" @click="openTransfer('track', data)" />
                                 <Button icon="pi pi-trash" severity="danger" text rounded aria-label="Delete" @click="confirmDelete(data)" />
                             </template>
                         </Column>

@@ -49,7 +49,10 @@ This project runs under **ddev** (PHP 8.4, Node 24, PostgreSQL 18). Run tooling
   listings and new content. Opening another band's item switches to it
   (`enterBand`). The band's `share_token` is its public page (`/u/{token}`);
   its `invite_token` is a rotating join link (`/join/{token}`, owner-minted, no
-  email step). A band always keeps at least one owner.
+  email step). A band always keeps at least one owner. Items and whole events
+  can move between a user's bands (`transferTo`): they leave the old band's
+  event/collections, and stored objects keep their original band's key prefix,
+  so never infer a saved row's owner from its key.
 - **Models & relationships:** a `Track` belongs to at most one `Event`
   (`tracks.event_id`, nulled on event delete — events are folders, not playlists).
   `Media` (photos/videos) likewise optionally belongs to an `Event`.

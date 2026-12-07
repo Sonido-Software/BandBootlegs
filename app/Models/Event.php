@@ -6,6 +6,7 @@ use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Support\Facades\DB;
 
 class Event extends Model
 {
@@ -54,5 +55,24 @@ class Event extends Model
     public function invites(): HasMany
     {
         return $this->hasMany(EventInvite::class);
+    }
+
+    /**
+     * Hand the event and everything in it to another band. Items leave the old
+     * band's collections; share and contribution links keep working.
+     */
+    public function transferTo(Band $band): void
+    {
+        DB::transaction(function () use ($band) {
+            foreach ([$this->tracks(), $this->media()] as $items) {
+                DB::table('collectables')
+                    ->where('collectable_type', $items->getRelated()->getMorphClass())
+                    ->whereIn('collectable_id', $items->clone()->select('id'))
+                    ->delete();
+                $items->update(['band_id' => $band->id]);
+            }
+
+            $this->update(['band_id' => $band->id]);
+        });
     }
 }
