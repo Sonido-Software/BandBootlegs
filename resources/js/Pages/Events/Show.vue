@@ -566,6 +566,7 @@ const rotateVideo = (direction) => {
                         <div v-for="u in uploads" :key="u.name" class="upload-row">
                             <div class="upload-name"><i class="pi pi-cloud-upload" /> <span>{{ u.name }}</span> <Tag :value="u.status" /></div>
                             <ProgressBar :value="u.progress" />
+                            <small v-if="u.error" class="upload-error">Upload failed: {{ u.error }}</small>
                         </div>
                     </template>
                 </Card>
@@ -754,6 +755,7 @@ const rotateVideo = (direction) => {
 .empty-actions { display: flex; gap: 0.5rem; }
 .upload-row { display: flex; flex-direction: column; gap: 0.35rem; margin-bottom: 0.75rem; }
 .upload-name { display: flex; align-items: center; gap: 0.5rem; font-size: 0.875rem; }
+.upload-error { color: var(--p-red-500); }
 .media-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); gap: 0.75rem; }
 .media-tile { position: relative; }
 .thumb-btn { display: block; width: 100%; aspect-ratio: 1; padding: 0; border: 0; border-radius: 8px; overflow: hidden; cursor: pointer; background: var(--p-surface-100); }

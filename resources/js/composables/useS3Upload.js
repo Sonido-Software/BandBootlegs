@@ -53,6 +53,43 @@ const withResolvedType = (file) => {
     return new File([file], file.name, { type, lastModified: file.lastModified });
 };
 
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const backOnline = () => new Promise((resolve) => {
+    if (navigator.onLine !== false) return resolve();
+    window.addEventListener('online', resolve, { once: true });
+});
+
+const canRead = (blob) => blob.slice(0, 1).arrayBuffer().then(() => true, () => false);
+
+// About two minutes: long enough to ride out a phone changing networks.
+const NETWORK_RETRY_DELAYS = [1000, 3000, 5000, 10000, 20000, 30000, 60000];
+
+/**
+ * PUT one part, retrying dropped connections in place. Uppy's own retry sends a
+ * failed part to the back of the queue, behind every part not yet tried, so on
+ * a long video a permanent failure looked like "queued" forever.
+ */
+const putPart = async (options, onRetry) => {
+    for (let attempt = 0; ; attempt++) {
+        try {
+            return await AwsS3.uploadPartBytes(options);
+        } catch (err) {
+            // Uppy handles cancels and real HTTP responses (expired URL, 5xx).
+            if (options.signal?.aborted || err?.source?.status !== 0) throw err;
+            // Android Chrome refuses to read a picked file that has since changed
+            // or isn't really on the device; the XHR only says "network error".
+            // Neither error below has a `source`, which tells Uppy not to retry.
+            if (!(await canRead(options.body))) {
+                throw new Error("the browser can't read this file. Make sure it's saved on this device and finished processing, then pick it again (on Android, try the Files app)");
+            }
+            if (attempt >= NETWORK_RETRY_DELAYS.length) throw new Error('the connection to storage keeps failing');
+            onRetry();
+            await backOnline();
+            await sleep(NETWORK_RETRY_DELAYS[attempt]);
+        }
+    }
+};
+
 /**
  * Direct-to-R2 uploads via Uppy + the unified AWS S3 plugin: small files take a
  * single presigned PUT, anything large is uploaded as multipart so multi-gig
@@ -116,8 +153,14 @@ export function useS3Upload({ routes, initBody, finalize, validate, onUploaded, 
                     + `&uploadId=${encodeURIComponent(uploadId)}&partNumber=${partNumber}`;
                 const res = await apiFetch(url);
                 if (!res.ok) throw new Error(`sign failed (${res.status})`);
-                return { url: (await res.json()).url };
+                // The signature is all uploadPartBytes gets, so it carries the file id.
+                return { url: (await res.json()).url, fileId: file.id };
             },
+
+            uploadPartBytes: (options) => putPart(options, () => {
+                const entry = entries.get(options.signature.fileId);
+                if (entry) entry.status = 'retrying';
+            }),
 
             async completeMultipartUpload(file, { uploadId, key, parts }) {
                 const res = await apiFetch(routes.multipartComplete, { method: 'POST', body: { key, uploadId, parts } });
@@ -168,10 +211,13 @@ export function useS3Upload({ routes, initBody, finalize, validate, onUploaded, 
 
     uppy.on('upload-error', (file, error) => {
         const entry = entries.get(file?.id);
-        if (entry) entry.status = 'error';
-        onError?.(file, error?.message || 'error');
+        const message = error?.message || 'error';
+        if (entry) { entry.status = 'error'; entry.error = message; }
+        onError?.(file, message);
         entries.delete(file?.id);
         keys.delete(file?.id);
+        // Otherwise picking the same file again is refused as a duplicate.
+        if (file) uppy.removeFile(file.id);
     });
 
     // --- Keep the phone awake while uploading --------------------------------
@@ -211,6 +257,8 @@ export function useS3Upload({ routes, initBody, finalize, validate, onUploaded, 
             const problem = validate?.(file);
             if (problem) { onError?.(file, problem); continue; }
 
+            // A second try replaces the failed row.
+            uploads.value = uploads.value.filter(u => !(u.status === 'error' && u.name === file.name));
             const entry = ref({ name: file.name, progress: 0, status: 'queued' });
             uploads.value.push(entry.value);
 

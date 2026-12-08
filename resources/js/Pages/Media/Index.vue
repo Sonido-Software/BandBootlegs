@@ -174,6 +174,7 @@ onUnmounted(() => window.removeEventListener('keydown', onLightboxKey));
                     <div v-for="u in uploads" :key="u.name" class="upload-row">
                         <div class="upload-name"><i class="pi pi-cloud-upload" /> <span>{{ u.name }}</span> <Tag :value="u.status" /></div>
                         <ProgressBar :value="u.progress" />
+                        <small v-if="u.error" class="upload-error">Upload failed: {{ u.error }}</small>
                     </div>
                 </template>
             </Card>
@@ -304,6 +305,7 @@ onUnmounted(() => window.removeEventListener('keydown', onLightboxKey));
 .stack { display: flex; flex-direction: column; gap: 1.5rem; }
 .upload-row { display: flex; flex-direction: column; gap: 0.35rem; margin-bottom: 0.75rem; }
 .upload-name { display: flex; align-items: center; gap: 0.5rem; font-size: 0.875rem; }
+.upload-error { color: var(--p-red-500); }
 .thumb-btn { display: flex; align-items: center; justify-content: center; width: 4rem; height: 2.5rem; padding: 0; border: 0; border-radius: 6px; overflow: hidden; cursor: pointer; background: var(--p-surface-100); color: var(--p-text-muted-color); }
 .thumb-btn img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .name-link { background: none; border: 0; padding: 0; font: inherit; color: var(--p-primary-color); font-weight: 500; cursor: pointer; text-align: left; }

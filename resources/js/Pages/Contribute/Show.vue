@@ -131,6 +131,7 @@ const onSelected = (event) => {
                         <div v-for="u in uploads" :key="u.name" class="upload-row">
                             <div class="upload-name"><i class="pi pi-cloud-upload" /> <span>{{ u.name }}</span> <Tag :value="u.status" /></div>
                             <ProgressBar :value="u.progress" />
+                            <small v-if="u.error" class="upload-error">Upload failed: {{ u.error }}</small>
                         </div>
                     </template>
                 </Card>
@@ -166,4 +167,5 @@ const onSelected = (event) => {
 .upload-row { display: flex; flex-direction: column; gap: 0.35rem; margin-bottom: 0.75rem; }
 .upload-row:last-child { margin-bottom: 0; }
 .upload-name { display: flex; align-items: center; gap: 0.5rem; font-size: 0.875rem; }
+.upload-error { color: var(--p-red-500); }
 </style>
