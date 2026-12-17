@@ -1,24 +1,81 @@
-name: tests
+name: Tests
 
+# Draft PRs run nothing: `changes` skips them, and every other job needs it.
+# Marking the PR ready (ready_for_review) starts the first run.
 on:
-  push:
-    branches: [master]
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+
+# A new push to the PR cancels the run for the commit it replaces; only the
+# newest commit's result matters.
+concurrency:
+  group: tests-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+# paths-filter lists the PR's changed files through the API, which needs
+# pull-requests.
+permissions:
+  contents: read
+  pull-requests: read
 
 jobs:
-  php:
-    name: PHP tests (PHPUnit)
+  changes:
+    if: ${{ !github.event.pull_request.draft }}
     runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      backend: ${{ steps.filter.outputs.backend }}
+      frontend: ${{ steps.filter.outputs.frontend }}
     steps:
       - uses: actions/checkout@v4
+      - uses: dorny/paths-filter@v3
+        id: filter
+        with:
+          # A PR that only touches docs, skills or other non-code files runs no
+          # tests; its jobs show as skipped, which /land accepts.
+          filters: |
+            backend:
+              - '**/*.php'
+              - 'composer.json'
+              - 'composer.lock'
+              - 'phpunit.xml'
+              - '.env.example'
+              - 'database/**'
+              - 'routes/**'
+              - 'config/**'
+              - 'resources/views/**'
+              - 'tests/Feature/**'
+              - 'tests/Unit/**'
+              - '.github/workflows/tests.yml'
+            frontend:
+              - 'resources/js/**'
+              - 'resources/css/**'
+              - 'tests/js/**'
+              - 'package.json'
+              - 'package-lock.json'
+              - 'vite.config.js'
+              - 'vitest.config.js'
+              - '.github/workflows/tests.yml'
+
+  php:
+    name: PHP tests (PHPUnit)
+    needs: changes
+    # Pages render through @vite, so a frontend change can break them too.
+    if: ${{ needs.changes.outputs.backend == 'true' || needs.changes.outputs.frontend == 'true' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
 
       - name: Set up PHP
         uses: shivammathur/setup-php@v2
         with:
           php-version: '8.4'
-          # gd: GenerateThumbnailTest decodes/encodes images. The test suite
-          # runs against an in-memory sqlite DB (see phpunit.xml), so no DB
-          # service is needed; sqlite/pdo_sqlite ship with the runner's PHP.
+          # gd: GenerateThumbnailTest decodes/encodes images. The suite runs
+          # against an in-memory sqlite DB (see phpunit.xml), so no DB service
+          # is needed.
           extensions: gd, pdo_sqlite, sqlite3
           coverage: none
 
@@ -32,6 +89,21 @@ jobs:
       - name: Install Composer dependencies
         run: composer install --no-interaction --prefer-dist --no-progress
 
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+
+      - name: Install npm dependencies
+        run: npm ci --prefer-offline --no-audit --fund=false
+
+      # Feature tests that render an Inertia page go through @vite, which reads
+      # public/build/manifest.json. It is gitignored, so build it here; locally
+      # a stale build on disk hides this.
+      - name: Build frontend
+        run: npm run build
+
       - name: Prepare environment
         run: |
           cp .env.example .env
@@ -42,9 +114,14 @@ jobs:
 
   js:
     name: JS tests (Vitest)
+    needs: changes
+    if: ${{ needs.changes.outputs.frontend == 'true' }}
     runs-on: ubuntu-latest
+    timeout-minutes: 10
+
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout
+        uses: actions/checkout@v4
 
       - name: Set up Node
         uses: actions/setup-node@v4
@@ -53,7 +130,7 @@ jobs:
           cache: npm
 
       - name: Install npm dependencies
-        run: npm ci
+        run: npm ci --prefer-offline --no-audit --fund=false
 
       - name: Run tests
         run: npm test
