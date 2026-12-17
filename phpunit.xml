@@ -31,6 +31,13 @@
         <env name="SESSION_DRIVER" value="array"/>
         <env name="FILESYSTEM_DISK" value="s3"/>
         <env name="TRACKS_DISK" value="s3"/>
+        <!-- Placeholders: pages sign temporary URLs, which needs a bucket but no
+             network. Keeps tests off the real bucket in a developer's .env. -->
+        <env name="AWS_ACCESS_KEY_ID" value="testing"/>
+        <env name="AWS_SECRET_ACCESS_KEY" value="testing"/>
+        <env name="AWS_DEFAULT_REGION" value="auto"/>
+        <env name="AWS_BUCKET" value="testing"/>
+        <env name="AWS_ENDPOINT" value="https://storage.invalid"/>
         <env name="PULSE_ENABLED" value="false"/>
         <env name="TELESCOPE_ENABLED" value="false"/>
         <env name="NIGHTWATCH_ENABLED" value="false"/>

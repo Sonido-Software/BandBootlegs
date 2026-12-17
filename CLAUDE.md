@@ -92,5 +92,7 @@ This project runs under **ddev** (PHP 8.4, Node 24, PostgreSQL 18). Run tooling
   Finishing or verifying work is not a request to commit — leave the changes
   staged-or-unstaged and wait. "Execute/implement/fix X" means write the code,
   not commit it.
-- Committing directly to `master` is fine in this repo — no feature branch
-  required.
+- Work goes through pull requests: `/start` plans it and makes the branch,
+  `/sh` commits, pushes and opens the PR, `/try` sets up local data to see it,
+  and `/land` merges it. Never commit to `master` directly. A push to `master`
+  deploys to production (Forge push-to-deploy).
