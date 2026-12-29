@@ -60,6 +60,10 @@ running, say so and stop: the sandbox can't start it.
 - **Storage:** uploads go to a real bucket. `grep ^AWS_BUCKET .env` must say
   `waves-dev`, the only bucket the helpers' browser can reach. If it says
   anything else, stop.
+- **Queue:** `grep ^QUEUE_CONNECTION .env`. With `sync`, jobs run inside the
+  request. With `database`, thumbnails, transcodes and deleting stored objects
+  wait for a worker: run `ddev artisan queue:work --stop-when-empty` after an
+  upload and again after the last `close()`, or the run leaves its files behind.
 
 ## 3. Drive it
 
@@ -145,9 +149,9 @@ Areas:
   odd Vue errors after it. Load the page again before believing any of them.
 - **`Refused to set unsafe header "Host"`** in the console on a photo or video
   upload is old and harmless: the signed headers include one the browser sets.
-- **Queue is `sync` locally**, so a photo's thumbnail and a video's transcode run
-  inside the upload's own request. Slow there is not slow in production, and an
-  ordering bug a real queue would show stays hidden.
+- **On a `sync` queue** a photo's thumbnail and a video's transcode run inside the
+  upload's own request. Slow there is not slow in production, and an ordering bug
+  a real queue would show stays hidden.
 - **Moved content outlives the account.** Deleting a band deletes what it holds
   now. Content transferred to another band goes with that band.
 - **An abandoned multipart upload** leaves parts in the bucket that no row knows

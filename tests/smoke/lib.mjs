@@ -230,10 +230,13 @@ export async function signUp(session, name = 'Smoke Test') {
     };
     await page.goto(`${BASE}/register`, { waitUntil: 'load' });
     const response = await api(page, 'POST', '/register', { ...account, password_confirmation: account.password });
+    // Only a 422 made nobody. A 500 may come from the page after the redirect, so close() must still clean up.
+    if (response.status !== 422) {
+        session.account = account;
+    }
     if (response.status !== 200) {
         throw new Error(`Sign up answered ${response.status}: ${short(JSON.stringify(response.json ?? response.text)).slice(0, 300)}`);
     }
-    session.account = account;
     await page.goto(`${BASE}/events`, { waitUntil: 'load' });
     await settle(page);
     account.band = (await props(page, '/events')).auth.band;
