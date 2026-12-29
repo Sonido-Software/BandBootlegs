@@ -52,7 +52,7 @@ Skip a step only when the change can't affect it (docs-only changes skip both), 
   - **Why**: the root cause or motivation, one short paragraph.
   - **What changed**: bullets, with file references.
   - **Deploy notes**, only if there are any: migrations (and whether they touch existing rows), new `.env` keys, bucket or key-prefix changes. Forge deploys `master` on every push.
-  - **Verification**: the tests that were run and what they showed. Report faithfully: say what was not verified.
+  - **Verification**: the tests that were run and what they showed. Report faithfully: say what was not verified. If Ben ran `/smoke` on this branch, add what it covered and on which commit; if not, leave it unmentioned.
   - End with the PR attribution line from the system reminder.
 - **Expose the PR URL**: tell Ben `PR #<n>: <url>` in a message right away, before handing off, so it's in front of him while review runs rather than buried in tool output. This also covers an existing PR found above.
 

@@ -94,5 +94,6 @@ This project runs under **ddev** (PHP 8.4, Node 24, PostgreSQL 18). Run tooling
   not commit it.
 - Work goes through pull requests: `/start` plans it and makes the branch,
   `/sh` commits, pushes and opens the PR, `/try` sets up local data to see it,
-  and `/land` merges it. Never commit to `master` directly. A push to `master`
+  and `/land` merges it. `/smoke` is an optional browser check that only Ben
+  starts. Never commit to `master` directly. A push to `master`
   deploys to production (Forge push-to-deploy).
