@@ -15,9 +15,10 @@ class ConnectedEventService
     /**
      * The event for the app's reference: the one it made or took before, else
      * the band's only event of that kind on that date (someone got there
-     * first by hand), else a new one. An existing event is never edited.
+     * first by hand), else a new one. An existing event only gets the link to
+     * the app's page for it; what people wrote is never edited.
      *
-     * @param  array{ref: string, name: string, type: string, date: string, location?: string|null}  $data
+     * @param  array{ref: string, name: string, type: string, date: string, location?: string|null, url?: string|null}  $data
      */
     public function findOrCreate(ConnectedApp $connection, array $data): Event
     {
@@ -28,7 +29,7 @@ class ConnectedEventService
             $band = Band::whereKey($connection->band_id)->lockForUpdate()->firstOrFail();
 
             if ($event = $band->events()->where('external_ref', $ref)->first()) {
-                return $event;
+                return isset($data['url']) ? tap($event)->update(['external_url' => $data['url']]) : $event;
             }
 
             $sameDay = $band->events()
@@ -38,7 +39,7 @@ class ConnectedEventService
                 ->get();
 
             if ($sameDay->count() === 1 && $sameDay->first()->external_ref === null) {
-                return tap($sameDay->first())->update(['external_ref' => $ref]);
+                return tap($sameDay->first())->update(['external_ref' => $ref, 'external_url' => $data['url'] ?? null]);
             }
 
             return $band->events()->create([
@@ -48,6 +49,7 @@ class ConnectedEventService
                 'event_date' => $data['date'],
                 'location' => $data['location'] ?? null,
                 'external_ref' => $ref,
+                'external_url' => $data['url'] ?? null,
             ]);
         });
     }

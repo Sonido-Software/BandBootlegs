@@ -33,7 +33,7 @@ class ConnectedAppController extends Controller
         ]);
     }
 
-    public function storeEvent(Request $request, ConnectedEventService $events): JsonResponse
+    public function storeEvent(Request $request, ConnectedEventService $events, ConnectService $connect): JsonResponse
     {
         $data = $request->validate([
             'ref' => ['required', 'string', 'max:64'],
@@ -41,11 +41,14 @@ class ConnectedAppController extends Controller
             'type' => ['required', Rule::in(Event::TYPES)],
             'date' => ['required', 'date_format:Y-m-d'],
             'location' => ['nullable', 'string', 'max:255'],
+            // The app's own page for it; a link anywhere else is ignored.
+            'url' => ['nullable', 'string', 'max:2000'],
             // Left out: no upload link.
             'upload_link_days' => ['nullable', 'integer', 'min:1', 'max:365'],
         ]);
 
         $connection = AuthenticateConnectedApp::connection($request);
+        $data['url'] = $connect->ownPage($connection->app, $data['url'] ?? null);
         $event = $events->findOrCreate($connection, $data);
         $invite = isset($data['upload_link_days'])
             ? $events->uploadLink($connection, $event, (int) $data['upload_link_days'])

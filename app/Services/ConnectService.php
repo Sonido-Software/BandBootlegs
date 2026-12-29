@@ -115,8 +115,22 @@ class ConnectService
         });
     }
 
+    /** A link the app gave to one of its own pages, or null if it goes anywhere else. */
+    public function ownPage(string $app, ?string $url): ?string
+    {
+        return $url !== null && $this->onHost($url, config("services.connect.{$app}.hosts", [])) ? $url : null;
+    }
+
     /** @param  list<string>  $hosts */
     private function allowed(string $url, array $hosts, string $path): bool
+    {
+        return $this->onHost($url, $hosts)
+            && parse_url($url, PHP_URL_QUERY) === null
+            && parse_url($url, PHP_URL_PATH) === $path;
+    }
+
+    /** @param  list<string>  $hosts */
+    private function onHost(string $url, array $hosts): bool
     {
         if (strlen($url) > 2000 || preg_match('/[\s\\\\]/', $url) === 1) {
             return false;
@@ -124,8 +138,7 @@ class ConnectService
 
         $parts = parse_url($url);
         if ($parts === false || ($parts['scheme'] ?? null) !== 'https' || ! isset($parts['host'])
-            || isset($parts['user']) || isset($parts['pass']) || isset($parts['port']) || isset($parts['fragment'])
-            || isset($parts['query']) || ($parts['path'] ?? '') !== $path) {
+            || isset($parts['user']) || isset($parts['pass']) || isset($parts['port']) || isset($parts['fragment'])) {
             return false;
         }
 

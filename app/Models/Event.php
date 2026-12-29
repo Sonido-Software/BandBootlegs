@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 class Event extends Model
 {
@@ -25,6 +26,7 @@ class Event extends Model
         'description',
         'share_token',
         'external_ref',
+        'external_url',
     ];
 
     protected $casts = [
@@ -52,6 +54,22 @@ class Event extends Model
         return $this->hasMany(Media::class);
     }
 
+    /**
+     * Its page in the connected app that asked for it.
+     *
+     * @return array{name: string, url: string}|null
+     */
+    public function appLink(): ?array
+    {
+        if ($this->external_url === null || $this->external_ref === null) {
+            return null;
+        }
+
+        $app = Str::before($this->external_ref, ':');
+
+        return ['name' => config("services.connect.{$app}.name", $app), 'url' => $this->external_url];
+    }
+
     /** Contribution links that let people upload into this event without an account. */
     public function invites(): HasMany
     {
@@ -74,7 +92,7 @@ class Event extends Model
             }
 
             // The app that asked for it is connected to the old band only.
-            $this->update(['band_id' => $band->id, 'external_ref' => null]);
+            $this->update(['band_id' => $band->id, 'external_ref' => null, 'external_url' => null]);
         });
     }
 }

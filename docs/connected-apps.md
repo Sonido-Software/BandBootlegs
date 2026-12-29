@@ -23,12 +23,14 @@ Its events and upload links stay either way.
 ## Creating an event
 
 `POST /api/events` with the bearer token and
-`{ref, name, type, date, location?, upload_link_days?}`:
+`{ref, name, type, date, location?, url?, upload_link_days?}`:
 
 - `ref` is the app's own id. Asking again returns the same event.
 - If the band has exactly one event of that type on that date, made by hand,
-  that one is used as it is. Existing events are never edited.
+  that one is used as it is. What people wrote is never edited.
+- `url` is the app's own page for it, shown to the band as "View in GigWithMe"
+  on the event. Asking again updates it. A link off the app's hosts is ignored.
 - `upload_link_days` also returns an upload link (an `EventInvite`,
   `/contribute/{token}`). Asking again extends the same link, or makes a new
   one if a member turned it off.
-- Moving an event to another band drops its `ref`.
+- Moving an event to another band drops its `ref` and `url`.

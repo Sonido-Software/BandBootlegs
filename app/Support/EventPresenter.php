@@ -39,6 +39,8 @@ class EventPresenter
             'media_download_all_url' => $ctx->mediaDownloadAllUrl,
             'tracks' => $event->tracks->map(fn (Track $t) => $this->trackCard($t, $ctx))->all(),
             'media' => $event->media->map(fn (Media $m) => $this->mediaCard($m, $ctx))->all(),
+            // Its gig in GigWithMe: for the band, not the public.
+            'app_link' => $ctx->shared ? null : $event->appLink(),
             // Contribution links are an owner-only concern; never on a public view.
             'invites' => $ctx->shared ? [] : $event->invites->map(fn (EventInvite $i) => [
                 'id' => $i->id,
