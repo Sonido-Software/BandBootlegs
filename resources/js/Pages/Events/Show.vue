@@ -470,6 +470,9 @@ const rotateVideo = (direction) => {
                         <span><i class="pi pi-volume-up" /> {{ tracks.length }} {{ tracks.length === 1 ? 'track' : 'tracks' }}</span>
                         <span><i class="pi pi-images" /> {{ media.length }} photos &amp; videos</span>
                         <span v-if="event.location"><i class="pi pi-map-marker" /> {{ event.location }}</span>
+                        <a v-if="event.app_link" :href="event.app_link.url" target="_blank" rel="noopener" class="app-link">
+                            <i class="pi pi-external-link" aria-hidden="true" /> View in {{ event.app_link.name }}
+                        </a>
                     </div>
                 </div>
                 <div v-if="canEdit" class="actions">
@@ -721,6 +724,8 @@ const rotateVideo = (direction) => {
 .meta i { margin-right: 0.25rem; }
 .summary { display: flex; align-items: center; flex-wrap: wrap; gap: 1.1rem; margin-top: 0.5rem; font-size: 0.85rem; color: var(--p-text-muted-color); }
 .summary i { margin-right: 0.3rem; }
+.app-link { color: var(--p-primary-color); }
+.app-link:hover { text-decoration: underline; }
 .actions { display: flex; align-items: center; gap: 0.4rem; }
 /* Popup menus are teleported to <body>, outside this scope. */
 :global(.menu-danger .p-menu-item-label), :global(.menu-danger .p-menu-item-icon) { color: var(--p-red-500); }

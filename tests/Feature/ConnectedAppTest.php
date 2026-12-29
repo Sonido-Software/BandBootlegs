@@ -168,6 +168,47 @@ class ConnectedAppTest extends TestCase
         $this->withToken($token)->postJson('/api/events', $this->gig(['ref' => '43']))->assertJsonPath('event.name', 'Vans Dive Bar');
     }
 
+    public function test_the_event_links_back_to_the_apps_page_for_the_band_only(): void
+    {
+        $owner = User::factory()->create();
+        $token = $this->connect($owner);
+        $mine = Event::factory()->create(['band_id' => $owner->currentBand()->id, 'name' => 'Mine', 'type' => 'live_show', 'event_date' => '2026-12-20', 'share_token' => 'shared-token']);
+        $ask = fn (?string $url) => $this->withToken($token)->postJson('/api/events', $this->gig(['url' => $url]))->assertOk()->assertJsonPath('event.id', $mine->id);
+
+        $ask('https://gigwithme.app/gigs/1/open');
+        $ask('https://gigwithme.app/gigs/42/open');
+        $ask(null);
+        $this->actingAs($owner)->get(route('events.show', $mine))->assertInertia(fn ($page) => $page
+            ->where('event.app_link', ['name' => 'GigWithMe', 'url' => 'https://gigwithme.app/gigs/42/open'])
+            ->where('event.name', 'Mine'));
+        $this->get(route('events.shared', 'shared-token'))->assertInertia(fn ($page) => $page->where('event.app_link', null));
+
+        $to = Band::factory()->create();
+        $mine->refresh()->transferTo($to);
+        $this->assertNull($mine->fresh()->external_url);
+    }
+
+    public function test_a_new_event_keeps_the_link_to_the_apps_page(): void
+    {
+        $owner = User::factory()->create();
+        $token = $this->connect($owner);
+
+        $id = $this->withToken($token)->postJson('/api/events', $this->gig(['ref' => '7', 'url' => 'https://gigwithme.app/gigs/7/open']))->assertOk()->json('event.id');
+
+        $this->actingAs($owner)->get(route('events.show', $id))->assertInertia(fn ($page) => $page
+            ->where('event.app_link', ['name' => 'GigWithMe', 'url' => 'https://gigwithme.app/gigs/7/open']));
+    }
+
+    public function test_a_link_off_the_apps_site_is_ignored(): void
+    {
+        $token = $this->connect(User::factory()->create());
+
+        foreach (['https://evil.example/gigs/42', 'javascript:alert(1)', 'http://gigwithme.app/gigs/42', 'https://gigwithme.app@evil.example/'] as $i => $url) {
+            $id = $this->withToken($token)->postJson('/api/events', $this->gig(['ref' => "r{$i}", 'date' => "2026-12-1{$i}", 'url' => $url]))->assertOk()->json('event.id');
+            $this->assertNull(Event::find($id)->external_url);
+        }
+    }
+
     public function test_two_events_that_day_are_left_alone(): void
     {
         $owner = User::factory()->create();
