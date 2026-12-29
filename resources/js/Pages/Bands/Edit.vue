@@ -18,6 +18,7 @@ const props = defineProps({
     canManage: { type: Boolean, default: false },
     members: { type: Array, default: () => [] },
     inviteUrl: { type: String, default: null },
+    apps: { type: Array, default: () => [] },
 });
 
 const page = usePage();
@@ -43,6 +44,14 @@ const remove = (m) => {
         accept: () => router.delete(route('bands.members.destroy', [props.band.id, m.id]), { preserveScroll: true }),
     });
 };
+
+const disconnect = (app) => confirm.require({
+    header: `Disconnect ${app.name}?`,
+    message: `${app.name} will stop creating events here. Events and upload links it already made stay.`,
+    acceptProps: { label: 'Disconnect', severity: 'danger' },
+    rejectProps: { label: 'Cancel', severity: 'secondary', text: true },
+    accept: () => router.delete(route('bands.apps.destroy', [props.band.id, app.id]), { preserveScroll: true }),
+});
 
 const memberMenu = ref(null);
 const menuItems = ref([]);
@@ -131,6 +140,26 @@ const hasMenu = (m) => props.canManage || m.id === me.value;
                             </li>
                         </ul>
                         <Menu ref="memberMenu" :model="menuItems" :popup="true" />
+                    </section>
+                </template>
+            </Card>
+
+            <Card v-if="apps.length" id="apps">
+                <template #content>
+                    <section>
+                        <header class="header">
+                            <h2>Connected apps</h2>
+                            <p>These can create events in this band and make upload links for them.</p>
+                        </header>
+                        <ul class="members">
+                            <li v-for="app in apps" :key="app.id">
+                                <div class="member-info">
+                                    <div class="member-name">{{ app.name }}</div>
+                                    <div class="muted">{{ app.external_name }}</div>
+                                </div>
+                                <Button label="Disconnect" severity="secondary" text @click="disconnect(app)" />
+                            </li>
+                        </ul>
                     </section>
                 </template>
             </Card>

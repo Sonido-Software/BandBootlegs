@@ -71,6 +71,12 @@ class Band extends Model
         return $this->hasMany(Collection::class);
     }
 
+    /** Other apps allowed to create events here. */
+    public function connectedApps(): HasMany
+    {
+        return $this->hasMany(ConnectedApp::class);
+    }
+
     public function channelTemplates(): HasMany
     {
         return $this->hasMany(ChannelTemplate::class);

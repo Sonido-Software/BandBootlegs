@@ -19,6 +19,7 @@ class EventInvite extends Model
 
     protected $fillable = [
         'event_id',
+        'connected_app_id',
         'created_by',
         'token',
         'label',

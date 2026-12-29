@@ -5,6 +5,7 @@ use App\Http\Controllers\BandMemberController;
 use App\Http\Controllers\BandTransferController;
 use App\Http\Controllers\ChannelTemplateController;
 use App\Http\Controllers\CollectionController;
+use App\Http\Controllers\ConnectController;
 use App\Http\Controllers\ContributionController;
 use App\Http\Controllers\EventController;
 use App\Http\Controllers\EventShareUploadController;
@@ -115,6 +116,11 @@ Route::middleware('auth')->group(function () {
     Route::delete('/bands/{band}/invite', [BandMemberController::class, 'destroyInvite'])->name('bands.invite.destroy');
     Route::patch('/bands/{band}/members/{member}', [BandMemberController::class, 'updateRole'])->name('bands.members.update');
     Route::delete('/bands/{band}/members/{member}', [BandMemberController::class, 'destroy'])->name('bands.members.destroy');
+
+    // Another app (GigWithMe) asking an owner to let it create events.
+    Route::get('/connect', [ConnectController::class, 'show'])->name('connect.show');
+    Route::post('/connect', [ConnectController::class, 'approve'])->name('connect.approve');
+    Route::delete('/bands/{band}/apps/{connectedApp}', [ConnectController::class, 'destroy'])->name('bands.apps.destroy');
 
     // Move content to another of the user's bands.
     Route::post('/tracks/{track}/transfer', [BandTransferController::class, 'track'])->name('tracks.transfer');

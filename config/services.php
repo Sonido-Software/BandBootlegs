@@ -28,6 +28,15 @@ return [
         'region' => env('AWS_DEFAULT_REGION', 'us-east-1'),
     ],
 
+    // Apps a band's owner can connect (docs/connected-apps.md). The return URL
+    // must be https on one of these hosts; `*` matches one label of a host name.
+    'connect' => [
+        'gigwithme' => [
+            'name' => 'GigWithMe',
+            'hosts' => array_values(array_filter(array_map('trim', explode(',', (string) env('CONNECT_GIGWITHME_HOSTS', 'gigwithme.app'))))),
+        ],
+    ],
+
     'slack' => [
         'notifications' => [
             'bot_user_oauth_token' => env('SLACK_BOT_USER_OAUTH_TOKEN'),
