@@ -188,6 +188,17 @@ class ConnectedAppTest extends TestCase
         $this->assertNull($mine->fresh()->external_url);
     }
 
+    public function test_a_new_event_keeps_the_link_to_the_apps_page(): void
+    {
+        $owner = User::factory()->create();
+        $token = $this->connect($owner);
+
+        $id = $this->withToken($token)->postJson('/api/events', $this->gig(['ref' => '7', 'url' => 'https://gigwithme.app/gigs/7/open']))->assertOk()->json('event.id');
+
+        $this->actingAs($owner)->get(route('events.show', $id))->assertInertia(fn ($page) => $page
+            ->where('event.app_link', ['name' => 'GigWithMe', 'url' => 'https://gigwithme.app/gigs/7/open']));
+    }
+
     public function test_a_link_off_the_apps_site_is_ignored(): void
     {
         $token = $this->connect(User::factory()->create());
