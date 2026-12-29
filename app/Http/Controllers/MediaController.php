@@ -58,9 +58,8 @@ class MediaController extends Controller
     private function library(Request $request, string $kind): Response
     {
         $unfiled = $request->boolean('unfiled');
-        $sort = $kind === 'video' && array_key_exists($request->query('sort'), self::VIDEO_SORTS)
-            ? $request->query('sort')
-            : null;
+        $sort = $request->query('sort');
+        $sort = $kind === 'video' && is_string($sort) && array_key_exists($sort, self::VIDEO_SORTS) ? $sort : null;
         $dir = $request->query('dir') === 'asc' ? 'asc' : 'desc';
 
         $query = $this->band($request)
@@ -145,6 +144,7 @@ class MediaController extends Controller
     {
         $key = $request->validated('s3_key');
 
+        $this->abortIfSaved($key);
         abort_unless($this->storage->exists($key), 422, 'Upload not found in storage.');
 
         $mime = $request->validated('mime');

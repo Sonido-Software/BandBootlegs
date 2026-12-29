@@ -254,6 +254,8 @@ class MediaStorage
         return response()->stream(function () use ($media) {
             $zip = new ZipStream(outputStream: fopen('php://output', 'wb'));
 
+            $used = [];
+
             foreach ($media as $item) {
                 $stream = $this->disk()->readStream($item->s3_key);
                 if (! is_resource($stream)) {
@@ -261,7 +263,7 @@ class MediaStorage
                 }
 
                 $zip->addFileFromStream(
-                    fileName: $item->original_name ?? ('media-'.$item->id),
+                    fileName: $this->uniqueName($item->original_name ?: ('media-'.$item->id), $used),
                     stream: $stream,
                 );
             }
@@ -272,6 +274,26 @@ class MediaStorage
             'Content-Disposition' => 'attachment; filename="'.addslashes($zipName).'"',
             'X-Accel-Buffering' => 'no',
         ]);
+    }
+
+    /**
+     * Number a repeated name ("IMG_1 (2).jpg"): unzipping would otherwise keep
+     * only the last of them. Ignores case, as macOS and Windows disks do.
+     *
+     * @param  array<string, true>  $used
+     */
+    private function uniqueName(string $name, array &$used): string
+    {
+        $extension = pathinfo($name, PATHINFO_EXTENSION);
+        $suffix = $extension === '' ? '' : ".{$extension}";
+        $base = $suffix === '' ? $name : substr($name, 0, -strlen($suffix));
+
+        for ($n = 2, $candidate = $name; isset($used[mb_strtolower($candidate)]); $n++) {
+            $candidate = "{$base} ({$n}){$suffix}";
+        }
+        $used[mb_strtolower($candidate)] = true;
+
+        return $candidate;
     }
 
     /**

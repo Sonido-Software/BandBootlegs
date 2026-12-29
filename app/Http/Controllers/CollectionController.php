@@ -179,7 +179,8 @@ class CollectionController extends Controller
      */
     public function candidates(Request $request): JsonResponse
     {
-        $q = trim((string) $request->query('q', ''));
+        $q = $request->query('q');
+        $q = is_string($q) ? trim($q) : '';
 
         $band = $this->band($request);
 

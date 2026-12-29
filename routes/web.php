@@ -17,17 +17,20 @@ use Illuminate\Foundation\Application;
 use Illuminate\Support\Facades\Route;
 use Inertia\Inertia;
 
+// Channel numbers are small; anything longer isn't one.
+Route::pattern('channel', '[0-9]{1,4}');
+
 // Public share links — no auth; the unguessable token is the access control.
 Route::get('/share/{track:share_token}', [TrackController::class, 'showShared'])->name('tracks.shared');
-Route::get('/share/{track:share_token}/channels/{channel}/stream', [TrackController::class, 'streamSharedChannel'])->whereNumber('channel')->name('tracks.shared-channels.stream');
-Route::get('/share/{track:share_token}/channels/{channel}/peaks', [TrackController::class, 'peaksSharedChannel'])->whereNumber('channel')->name('tracks.shared-channels.peaks');
+Route::get('/share/{track:share_token}/channels/{channel}/stream', [TrackController::class, 'streamSharedChannel'])->name('tracks.shared-channels.stream');
+Route::get('/share/{track:share_token}/channels/{channel}/peaks', [TrackController::class, 'peaksSharedChannel'])->name('tracks.shared-channels.peaks');
 
 // A shared event reaches its own tracks and media through the event token, so
 // individual items don't each need a share link.
 Route::get('/events/share/{event:share_token}', [EventController::class, 'showShared'])->name('events.shared');
 Route::get('/events/share/{event:share_token}/tracks/{track}', [EventController::class, 'showSharedTrack'])->name('events.shared.track-show');
-Route::get('/events/share/{event:share_token}/tracks/{track}/channels/{channel}/stream', [EventController::class, 'streamSharedChannel'])->whereNumber('channel')->name('events.shared.channels.stream');
-Route::get('/events/share/{event:share_token}/tracks/{track}/channels/{channel}/peaks', [EventController::class, 'peaksSharedChannel'])->whereNumber('channel')->name('events.shared.channels.peaks');
+Route::get('/events/share/{event:share_token}/tracks/{track}/channels/{channel}/stream', [EventController::class, 'streamSharedChannel'])->name('events.shared.channels.stream');
+Route::get('/events/share/{event:share_token}/tracks/{track}/channels/{channel}/peaks', [EventController::class, 'peaksSharedChannel'])->name('events.shared.channels.peaks');
 Route::get('/events/share/{event:share_token}/media/{media}/stream', [EventController::class, 'streamSharedMedia'])->name('events.shared.media-stream');
 Route::get('/events/share/{event:share_token}/media/{media}/thumb', [EventController::class, 'thumbSharedMedia'])->name('events.shared.media-thumb');
 Route::get('/events/share/{event:share_token}/media/{media}/download', [EventController::class, 'downloadSharedMedia'])->name('events.shared.media-download');
@@ -51,8 +54,8 @@ Route::post('/events/share/{event:share_token}/media', [EventShareUploadControll
 Route::get('/u/{band:share_token}', [PublicProfileController::class, 'show'])->name('profile.shared');
 Route::get('/u/{band:share_token}/events/{event}', [PublicProfileController::class, 'showEvent'])->name('profile.shared.event');
 Route::get('/u/{band:share_token}/events/{event}/tracks/{track}', [PublicProfileController::class, 'showTrack'])->name('profile.shared.track-show');
-Route::get('/u/{band:share_token}/events/{event}/tracks/{track}/channels/{channel}/stream', [PublicProfileController::class, 'streamChannel'])->whereNumber('channel')->name('profile.shared.channels.stream');
-Route::get('/u/{band:share_token}/events/{event}/tracks/{track}/channels/{channel}/peaks', [PublicProfileController::class, 'peaksChannel'])->whereNumber('channel')->name('profile.shared.channels.peaks');
+Route::get('/u/{band:share_token}/events/{event}/tracks/{track}/channels/{channel}/stream', [PublicProfileController::class, 'streamChannel'])->name('profile.shared.channels.stream');
+Route::get('/u/{band:share_token}/events/{event}/tracks/{track}/channels/{channel}/peaks', [PublicProfileController::class, 'peaksChannel'])->name('profile.shared.channels.peaks');
 Route::get('/u/{band:share_token}/events/{event}/media/{media}/stream', [PublicProfileController::class, 'streamMedia'])->name('profile.shared.media-stream');
 Route::get('/u/{band:share_token}/events/{event}/media/{media}/thumb', [PublicProfileController::class, 'thumbMedia'])->name('profile.shared.media-thumb');
 Route::get('/u/{band:share_token}/events/{event}/media/{media}/download', [PublicProfileController::class, 'downloadMedia'])->name('profile.shared.media-download');
@@ -62,8 +65,8 @@ Route::get('/u/{band:share_token}/events/{event}/media/download-all', [PublicPro
 // collection token, so items curated from many events don't each need a link.
 Route::get('/collections/share/{collection:share_token}', [CollectionController::class, 'showShared'])->name('collections.shared');
 Route::get('/collections/share/{collection:share_token}/tracks/{track}', [CollectionController::class, 'showSharedTrack'])->name('collections.shared.track-show');
-Route::get('/collections/share/{collection:share_token}/tracks/{track}/channels/{channel}/stream', [CollectionController::class, 'streamSharedChannel'])->whereNumber('channel')->name('collections.shared.channels.stream');
-Route::get('/collections/share/{collection:share_token}/tracks/{track}/channels/{channel}/peaks', [CollectionController::class, 'peaksSharedChannel'])->whereNumber('channel')->name('collections.shared.channels.peaks');
+Route::get('/collections/share/{collection:share_token}/tracks/{track}/channels/{channel}/stream', [CollectionController::class, 'streamSharedChannel'])->name('collections.shared.channels.stream');
+Route::get('/collections/share/{collection:share_token}/tracks/{track}/channels/{channel}/peaks', [CollectionController::class, 'peaksSharedChannel'])->name('collections.shared.channels.peaks');
 Route::get('/collections/share/{collection:share_token}/media/{media}/stream', [CollectionController::class, 'streamSharedMedia'])->name('collections.shared.media-stream');
 Route::get('/collections/share/{collection:share_token}/media/{media}/thumb', [CollectionController::class, 'thumbSharedMedia'])->name('collections.shared.media-thumb');
 Route::get('/collections/share/{collection:share_token}/media/{media}/download', [CollectionController::class, 'downloadSharedMedia'])->name('collections.shared.media-download');
@@ -131,8 +134,8 @@ Route::middleware('auth')->group(function () {
 Route::middleware('auth')->group(function () {
     Route::get('/tracks', [TrackController::class, 'index'])->name('tracks.index');
     Route::get('/tracks/{track}', [TrackController::class, 'show'])->name('tracks.show');
-    Route::get('/tracks/{track}/channels/{channel}/stream', [TrackController::class, 'streamChannel'])->whereNumber('channel')->name('tracks.channels.stream');
-    Route::get('/tracks/{track}/channels/{channel}/peaks', [TrackController::class, 'peaksChannel'])->whereNumber('channel')->name('tracks.channels.peaks');
+    Route::get('/tracks/{track}/channels/{channel}/stream', [TrackController::class, 'streamChannel'])->name('tracks.channels.stream');
+    Route::get('/tracks/{track}/channels/{channel}/peaks', [TrackController::class, 'peaksChannel'])->name('tracks.channels.peaks');
     Route::patch('/tracks/{track}', [TrackController::class, 'update'])->name('tracks.update');
     Route::post('/tracks/{track}/default-mix/event', [TrackController::class, 'applyMixToEvent'])->name('tracks.default-mix.event');
     Route::post('/tracks/{track}/channel-labels/event', [TrackController::class, 'applyLabelsToEvent'])->name('tracks.channel-labels.event');

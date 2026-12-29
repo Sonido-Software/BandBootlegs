@@ -51,6 +51,7 @@ class EventShareUploadController extends Controller
             'contributor_name' => ['nullable', 'string', 'max:120'],
         ]);
 
+        $this->abortIfSaved($validated['s3_key']);
         abort_unless($this->storage->exists($validated['s3_key']), 422, 'Upload not found in storage.');
 
         // Row belongs to the event's band — same as the contribute flow — so
