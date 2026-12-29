@@ -20,6 +20,8 @@ class ConnectedAppTest extends TestCase
     {
         parent::setUp();
         $this->withoutVite();
+        // Whatever this machine's .env allows.
+        config(['services.connect.gigwithme.hosts' => ['gigwithme.app']]);
     }
 
     /** @return array<string, string> */
@@ -206,6 +208,35 @@ class ConnectedAppTest extends TestCase
 
         $this->withToken($token)->postJson('/api/events', $this->gig())->assertUnauthorized();
         $this->get($url)->assertInertia(fn ($page) => $page->where('invite.active', true));
+    }
+
+    public function test_an_owner_cannot_disconnect_another_bands_app(): void
+    {
+        $owner = User::factory()->create();
+        $other = User::factory()->create();
+        $this->connect($other);
+        $theirs = ConnectedApp::sole();
+
+        $this->actingAs($owner)->delete(route('bands.apps.destroy', [$owner->currentBand(), $theirs]))->assertNotFound();
+        $this->assertTrue(ConnectedApp::whereKey($theirs->id)->exists());
+    }
+
+    public function test_an_event_moved_to_another_band_is_no_longer_the_apps(): void
+    {
+        $owner = User::factory()->create();
+        $token = $this->connect($owner);
+        $band = $owner->currentBand();
+        $to = Band::factory()->create();
+        $to->members()->attach($owner->id, ['role' => Band::ROLE_OWNER]);
+        $moved = Event::find($this->withToken($token)->postJson('/api/events', $this->gig())->json('event.id'));
+
+        $moved->transferTo($to);
+        $this->assertNull($moved->fresh()->external_ref);
+
+        // Asking again makes a new one in the band the app is connected to.
+        $again = $this->withToken($token)->postJson('/api/events', $this->gig())->assertOk()->json('event.id');
+        $this->assertNotSame($moved->id, $again);
+        $this->assertSame($band->id, Event::find($again)->band_id);
     }
 
     public function test_the_app_can_disconnect_itself(): void
