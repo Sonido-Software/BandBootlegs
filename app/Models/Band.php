@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use App\Jobs\DeleteStoredObjects;
+use App\Models\Concerns\BindsNumericIds;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsToMany;
@@ -15,7 +16,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  */
 class Band extends Model
 {
-    use HasFactory;
+    use BindsNumericIds, HasFactory;
 
     public const ROLE_OWNER = 'owner';
 

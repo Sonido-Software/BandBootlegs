@@ -40,6 +40,8 @@ class UpdateTrackRequest extends FormRequest
     public static function mixEntryRules(): array
     {
         return [
+            // Rejects an empty entry, which would skip the rules below.
+            'default_mix.*' => ['required', 'array'],
             'default_mix.*.level' => ['required_with:default_mix.*', 'numeric', 'between:0,100'],
             'default_mix.*.pan' => ['required_with:default_mix.*', 'numeric', 'between:-100,100'],
             'default_mix.*.muted' => ['required_with:default_mix.*', 'boolean'],

@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\BindsNumericIds;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -10,7 +11,7 @@ use Illuminate\Support\Facades\DB;
 
 class Event extends Model
 {
-    use HasFactory;
+    use BindsNumericIds, HasFactory;
 
     /** The selectable event kinds, shared with validation and the UI. */
     public const TYPES = ['live_show', 'rehearsal', 'studio_session', 'other'];

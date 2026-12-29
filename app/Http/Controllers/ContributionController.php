@@ -72,6 +72,7 @@ class ContributionController extends Controller
         abort_unless($invite->isUsable(), 410);
 
         $key = $request->validated('s3_key');
+        $this->abortIfSaved($key);
         abort_unless($this->storage->exists($key), 422, 'Upload not found in storage.');
 
         $mime = $request->validated('mime');

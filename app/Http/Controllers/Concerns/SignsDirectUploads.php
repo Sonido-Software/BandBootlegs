@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Concerns;
 
 use App\Models\Media;
 use App\Services\MediaStorage;
+use Aws\S3\Exception\S3Exception;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -53,10 +54,13 @@ trait SignsDirectUploads
 
     public function signPart(Request $request): JsonResponse
     {
-        $key = (string) $request->query('key', '');
+        // An array (`key[]=`) counts as missing.
+        [$key, $uploadId] = array_map(
+            fn (string $name) => is_string($request->query($name)) ? $request->query($name) : '',
+            ['key', 'uploadId'],
+        );
         $this->assertCanWriteKey($request, $key);
 
-        $uploadId = (string) $request->query('uploadId', '');
         $partNumber = (int) $request->query('partNumber', 0);
         abort_if($uploadId === '' || $partNumber < 1, 422);
 
@@ -76,11 +80,22 @@ trait SignsDirectUploads
         ]);
         $this->assertCanWriteKey($request, $validated['key']);
 
-        $this->uploadStorage()->completeMultipartUpload(
-            $validated['key'],
-            $validated['uploadId'],
-            $validated['parts'],
-        );
+        try {
+            $this->uploadStorage()->completeMultipartUpload(
+                $validated['key'],
+                $validated['uploadId'],
+                $validated['parts'],
+            );
+        } catch (S3Exception $e) {
+            // The request's fault, not the bucket's; anything else stays a 500.
+            abort_if(
+                in_array($e->getAwsErrorCode(), ['NoSuchUpload', 'InvalidPart', 'InvalidPartOrder', 'EntityTooSmall'], true),
+                422,
+                'This upload could not be finished.',
+            );
+
+            throw $e;
+        }
 
         return response()->json(['location' => $validated['key']]);
     }
@@ -93,7 +108,14 @@ trait SignsDirectUploads
         ]);
         $this->assertCanWriteKey($request, $validated['key']);
 
-        $this->uploadStorage()->abortMultipartUpload($validated['key'], $validated['uploadId']);
+        try {
+            $this->uploadStorage()->abortMultipartUpload($validated['key'], $validated['uploadId']);
+        } catch (S3Exception $e) {
+            // Already finished or cancelled: nothing left to abort.
+            if ($e->getAwsErrorCode() !== 'NoSuchUpload') {
+                throw $e;
+            }
+        }
 
         return response()->noContent();
     }
@@ -115,6 +137,12 @@ trait SignsDirectUploads
         $this->uploadStorage()->delete($validated['key']);
 
         return response()->noContent();
+    }
+
+    /** Refuse to save an upload twice, as a retried request would. */
+    protected function abortIfSaved(string $key): void
+    {
+        abort_if(Media::where('s3_key', $key)->exists(), 409, 'This upload is already saved.');
     }
 
     public function uploadPut(Request $request): Response

@@ -2,13 +2,14 @@
 
 namespace App\Models;
 
+use App\Models\Concerns\BindsNumericIds;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class ChannelTemplate extends Model
 {
-    use HasFactory;
+    use BindsNumericIds, HasFactory;
 
     protected $fillable = [
         'band_id',
