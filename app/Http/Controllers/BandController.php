@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Band;
+use App\Models\ConnectedApp;
 use App\Models\User;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Http\JsonResponse;
@@ -32,6 +33,12 @@ class BandController extends Controller
             ],
             'canManage' => $canManage,
             'inviteUrl' => $canManage && $band->invite_token ? route('bands.join', $band->invite_token) : null,
+            'apps' => $canManage ? $band->connectedApps()->active()->oldest()->get()->map(fn (ConnectedApp $app) => [
+                'id' => $app->id,
+                'name' => $app->appName(),
+                'external_name' => $app->external_name,
+                'connected_at' => $app->created_at->toIso8601String(),
+            ]) : [],
             'members' => $band->members()
                 ->orderByPivot('created_at')
                 ->get(['users.id', 'users.name', 'users.email'])

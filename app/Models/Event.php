@@ -24,6 +24,7 @@ class Event extends Model
         'location',
         'description',
         'share_token',
+        'external_ref',
     ];
 
     protected $casts = [
@@ -72,7 +73,8 @@ class Event extends Model
                 $items->update(['band_id' => $band->id]);
             }
 
-            $this->update(['band_id' => $band->id]);
+            // The app that asked for it is connected to the old band only.
+            $this->update(['band_id' => $band->id, 'external_ref' => null]);
         });
     }
 }
