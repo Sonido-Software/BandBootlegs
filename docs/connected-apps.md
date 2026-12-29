@@ -9,8 +9,8 @@ links for them. A band's owner allows it; the permission covers that one band.
    `/connect?app=gigwithme&return=…&state=…&challenge=…&external_id=…&external_name=…`.
    `challenge` is the SHA-256 (hex) of a secret verifier it keeps.
    `App\Services\ConnectService` accepts only apps in `config('services.connect')`
-   and an https `return` on one of their hosts (`CONNECT_GIGWITHME_HOSTS`), so
-   the page can't redirect anywhere else.
+   and an https `return` that is exactly their callback path on one of their
+   hosts (`CONNECT_GIGWITHME_HOSTS`), so the code can't be sent anywhere else.
 2. The owner picks one of the bands they own and approves. They go back to
    `return?code=…&state=…`, or `?error=cancelled&state=…`.
 3. The app's server swaps the code: `POST /api/connect/token {code, verifier}`

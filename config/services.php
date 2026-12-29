@@ -29,10 +29,12 @@ return [
     ],
 
     // Apps a band's owner can connect (docs/connected-apps.md). The return URL
-    // must be https on one of these hosts; `*` matches one label of a host name.
+    // must be exactly this https path on one of these hosts; `*` matches one
+    // label of a host name.
     'connect' => [
         'gigwithme' => [
             'name' => 'GigWithMe',
+            'path' => '/bootlegs/connected',
             'hosts' => array_values(array_filter(array_map('trim', explode(',', (string) env('CONNECT_GIGWITHME_HOSTS', 'gigwithme.app'))))),
         ],
     ],

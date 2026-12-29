@@ -20,7 +20,8 @@ class ConnectService
 
     /**
      * The checked request, or null when it isn't a valid one from a known app.
-     * The host check is what stops /connect sending people anywhere else.
+     * The return check is what stops /connect sending people, and the code,
+     * anywhere but the app's own callback.
      *
      * @param  array<string, mixed>  $input
      * @return array{app: string, name: string, return: string, state: string, challenge: string, external_id: string, external_name: string}|null
@@ -34,7 +35,7 @@ class ConnectService
             || preg_match('/^[A-Za-z0-9_-]{16,128}$/D', $value('state')) !== 1
             || preg_match('/^[a-f0-9]{64}$/D', $value('challenge')) !== 1
             || preg_match('/^[A-Za-z0-9_-]{1,64}$/D', $value('external_id')) !== 1
-            || ! $this->allowed($value('return'), $config['hosts'])) {
+            || ! $this->allowed($value('return'), $config['hosts'], $config['path'])) {
             return null;
         }
 
@@ -78,7 +79,7 @@ class ConnectService
     /** @param  array<string, string>  $query */
     public function returnUrl(string $url, array $query): string
     {
-        return $url.(str_contains($url, '?') ? '&' : '?').http_build_query($query);
+        return $url.'?'.http_build_query($query);
     }
 
     /**
@@ -115,7 +116,7 @@ class ConnectService
     }
 
     /** @param  list<string>  $hosts */
-    private function allowed(string $url, array $hosts): bool
+    private function allowed(string $url, array $hosts, string $path): bool
     {
         if (strlen($url) > 2000 || preg_match('/[\s\\\\]/', $url) === 1) {
             return false;
@@ -123,7 +124,8 @@ class ConnectService
 
         $parts = parse_url($url);
         if ($parts === false || ($parts['scheme'] ?? null) !== 'https' || ! isset($parts['host'])
-            || isset($parts['user']) || isset($parts['pass']) || isset($parts['port']) || isset($parts['fragment'])) {
+            || isset($parts['user']) || isset($parts['pass']) || isset($parts['port']) || isset($parts['fragment'])
+            || isset($parts['query']) || ($parts['path'] ?? '') !== $path) {
             return false;
         }
 

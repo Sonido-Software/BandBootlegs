@@ -29,7 +29,7 @@ class ConnectedAppTest extends TestCase
     {
         return [
             'app' => 'gigwithme',
-            'return' => 'https://gigwithme.app/band-bootlegs/connected',
+            'return' => 'https://gigwithme.app/bootlegs/connected',
             'state' => 'state-1234567890abcdef',
             'challenge' => hash('sha256', self::VERIFIER),
             'external_id' => '7',
@@ -42,7 +42,7 @@ class ConnectedAppTest extends TestCase
     {
         $url = $this->actingAs($owner)->post(route('connect.approve'), [...$this->trip(), 'band_id' => $band->id])
             ->assertRedirect()->headers->get('Location');
-        $this->assertStringStartsWith('https://gigwithme.app/band-bootlegs/connected?code=', $url);
+        $this->assertStringStartsWith('https://gigwithme.app/bootlegs/connected?code=', $url);
         parse_str(parse_url($url, PHP_URL_QUERY), $query);
         $this->assertSame('state-1234567890abcdef', $query['state']);
         auth()->logout();
@@ -87,17 +87,21 @@ class ConnectedAppTest extends TestCase
         $this->assertDatabaseCount('connected_apps', 0);
     }
 
-    public function test_it_only_sends_people_back_to_known_hosts(): void
+    public function test_it_only_sends_people_back_to_the_apps_own_callback(): void
     {
         $user = User::factory()->create();
         $band = $user->currentBand();
 
         foreach ([
-            ['return' => 'https://evil.example/x'],
-            ['return' => 'http://gigwithme.app/x'],
-            ['return' => 'https://gigwithme.app.evil.example/x'],
-            ['return' => 'https://user@gigwithme.app/x'],
-            ['return' => 'https://gigwithme.app:8443/x'],
+            ['return' => 'https://evil.example/bootlegs/connected'],
+            ['return' => 'http://gigwithme.app/bootlegs/connected'],
+            ['return' => 'https://gigwithme.app.evil.example/bootlegs/connected'],
+            ['return' => 'https://user@gigwithme.app/bootlegs/connected'],
+            ['return' => 'https://gigwithme.app:8443/bootlegs/connected'],
+            // The right host, but not the callback itself.
+            ['return' => 'https://gigwithme.app/dashboard'],
+            ['return' => 'https://gigwithme.app'],
+            ['return' => 'https://gigwithme.app/bootlegs/connected?next=x'],
             ['app' => 'other'],
             ['state' => 'short'],
             ['challenge' => 'nope'],
@@ -237,6 +241,14 @@ class ConnectedAppTest extends TestCase
         $again = $this->withToken($token)->postJson('/api/events', $this->gig())->assertOk()->json('event.id');
         $this->assertNotSame($moved->id, $again);
         $this->assertSame($band->id, Event::find($again)->band_id);
+    }
+
+    public function test_the_api_answers_in_json_without_being_asked_to(): void
+    {
+        $token = $this->connect(User::factory()->create());
+
+        $this->withToken($token)->post('/api/events', $this->gig(['type' => 'nope']))
+            ->assertUnprocessable()->assertJsonValidationErrors('type');
     }
 
     public function test_the_app_can_disconnect_itself(): void
