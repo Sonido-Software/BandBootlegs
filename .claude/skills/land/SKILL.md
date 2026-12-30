@@ -1,7 +1,7 @@
 ---
 name: land
 description: "Merge a reviewed PR to master, which deploys it to production through Forge, then clean up its branch. Only Ben starts this, directly or by typing `/sh land`."
-argument-hint: "[PR number or branch, omit for the current branch]"
+argument-hint: "[--fix] [PR number or branch, omit for the current branch]"
 disable-model-invocation: true
 ---
 
@@ -15,6 +15,34 @@ PR, a force push, or merging past a failed check.
 
 There is no `no-deploy` here: `[skip ci]` skips GitHub Actions, not Forge's
 webhook. If Ben asks to merge without deploying, say so and stop.
+
+## With `--fix`
+
+Only when Ben typed `--fix` right before or after the PR, or typed `/sh land --fix`. Without it, a
+failed check stops the run as step 2 says. It adds this to the go-ahead: fix what fails in
+CI, commit and push that to the PR's branch, and merge once everything is green, without
+asking again. It covers this one PR. **That merge deploys to production**.
+
+When a check fails, or fails again:
+
+1. Read the failed job's log (`gh run view <run id> --log-failed`). If it looks unrelated to
+   the change, rerun it once (`gh run rerun <run id> --failed`).
+2. Fix the cause in the checkout of the PR's branch, run the failed tests there, commit only that fix, and push.
+   A failed `Claude review score` is fixed by `/pr-review` steps 4 to 6.
+3. Request a review of the new head (`@claude review`), and handle its findings the same
+   way. Wait for it and CI with Monitor, then do step 2 below again.
+
+Stop and ask, leaving the PR unmerged, when:
+
+- three rounds of fixes haven't made it green;
+- the check fails on `master` too, or because of a secret or an outside service;
+- the fix would change what the PR does, or needs a decision;
+- the only way to green is to skip, delete or loosen a test, or to change a CI workflow;
+- the head has a commit that you didn't push during this run.
+
+Everything else that makes step 2 stop still does: a rejected finding, a conflict, a
+manual step not done, something not verified. `--fix` is about failures, not open questions.
+In the report, list each fix with its commit, since nobody approved those before the merge.
 
 ## 1. Find the PR
 

@@ -1,7 +1,7 @@
 ---
 name: sh
 description: "Ship the current branch (creating one first if on master): validate, commit, push, open the PR, set it up with /try so Ben can try it locally, and drive it to review-clean and green at the same time"
-argument-hint: "[land] [optional note on what to include or how to frame the PR]"
+argument-hint: "[land [--fix]] [optional note on what to include or how to frame the PR]"
 ---
 
 Ship the work on the current branch: $ARGUMENTS
@@ -13,6 +13,8 @@ Ship the work on the current branch: $ARGUMENTS
 - It covers only the PR this run opened or pushed to, at the head commit of this run's last push. Never another PR.
 - Don't wait for Ben to try it. If he reports something before the merge, his report comes first, and the merge waits for the fix's review and CI.
 - If anything Ben raised is still open, or `/land` would stop and report, stop there and finish as without `land`: he lands it himself.
+
+**`land --fix`:** only if the second word is exactly `--fix`. Ben has then typed `/land --fix` for this PR in advance: "With `--fix`" in that file applies once `land` takes over, to this run's PR only. A check that fails there is fixed, and the PR merges once it is green, without asking again. Where that section says to stop and ask, stop there.
 
 ## 1. Preflight
 
