@@ -81,7 +81,7 @@ a:hover {
 .btn-primary { background: var(--p-primary-color); color: #fff; }
 .btn-outline { background: #fff; border-color: #cbd5e1; color: #1e293b; }
 .btn-bright { background: var(--bright); color: var(--on-bright); }
-.btn-night { border-color: #3b4a46; color: #fff; }
+.btn-night { background: none; border-color: #3b4a46; color: #fff; }
 
 /* Touch screens keep :hover on after a tap. */
 @media (hover: hover) {

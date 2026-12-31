@@ -129,6 +129,7 @@ Route::middleware('auth')->group(function () {
 
     // Move content to another of the user's bands.
     Route::post('/tracks/{track}/transfer', [BandTransferController::class, 'track'])->name('tracks.transfer');
+    Route::post('/tracks/transfer', [BandTransferController::class, 'tracks'])->name('tracks.transfer-many');
     Route::post('/media/{media}/transfer', [BandTransferController::class, 'media'])->name('media.transfer');
     Route::post('/events/{event}/transfer', [BandTransferController::class, 'event'])->name('events.transfer');
 });
@@ -151,6 +152,7 @@ Route::middleware('auth')->group(function () {
     Route::put('/tracks/upload', [TrackController::class, 'uploadPut'])->middleware('signed')->name('tracks.upload-put');
     Route::post('/tracks/cleanup', [TrackController::class, 'cleanup'])->name('tracks.cleanup');
     Route::post('/tracks', [TrackController::class, 'store'])->name('tracks.store');
+    Route::delete('/tracks', [TrackController::class, 'destroyMany'])->name('tracks.destroy-many');
     Route::delete('/tracks/{track}', [TrackController::class, 'destroy'])->name('tracks.destroy');
     Route::post('/tracks/{track}/share', [TrackController::class, 'share'])->name('tracks.share');
     Route::delete('/tracks/{track}/share', [TrackController::class, 'unshare'])->name('tracks.unshare');

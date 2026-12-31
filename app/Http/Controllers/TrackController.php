@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Http\Requests\ApplyLabelsToEventRequest;
 use App\Http\Requests\ApplyMixToEventRequest;
 use App\Http\Requests\StoreTrackRequest;
+use App\Http\Requests\TrackGroupRequest;
 use App\Http\Requests\UpdateTrackRequest;
 use App\Jobs\RenderMix;
 use App\Models\Track;
@@ -66,6 +67,7 @@ class TrackController extends Controller
         return Inertia::render('Tracks/Index', [
             'tracks' => $tracks,
             'unfiled' => $unfiled,
+            'unfiledCount' => $band->tracks()->whereNull('event_id')->count(),
             'events' => $band
                 ->events()
                 ->latest()
@@ -517,7 +519,21 @@ class TrackController extends Controller
     public function destroy(Track $track): RedirectResponse
     {
         $this->authorize('delete', $track);
+        $this->deleteWithFiles($track);
 
+        return back();
+    }
+
+    /** Several songs ticked in the Library. */
+    public function destroyMany(TrackGroupRequest $request): RedirectResponse
+    {
+        $request->tracks()->each($this->deleteWithFiles(...));
+
+        return back();
+    }
+
+    private function deleteWithFiles(Track $track): void
+    {
         // Channel rows cascade on track delete; storage cleanup is
         // best-effort and survives a missing key.
         foreach ($track->storageKeys() as $key) {
@@ -525,7 +541,5 @@ class TrackController extends Controller
         }
 
         $track->delete();
-
-        return back();
     }
 }

@@ -7,7 +7,7 @@ export function useBandTransfer() {
     const page = usePage();
     const canTransfer = computed(() => (page.props.auth?.bands?.length ?? 0) > 1);
 
-    const transferTarget = ref(null); // { type: 'track' | 'media' | 'event', id, name }
+    const transferTarget = ref(null); // { type: 'track' | 'media' | 'event', id, name } or { type: 'tracks', ids, name }
     const openTransfer = (type, item) => { transferTarget.value = { type, id: item.id, name: item.name }; };
 
     return { canTransfer, transferTarget, openTransfer };
