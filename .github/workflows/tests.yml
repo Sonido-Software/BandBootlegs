@@ -109,6 +109,10 @@ jobs:
           cp .env.example .env
           php artisan key:generate
 
+      # Without it the stereo mix and video tests skip themselves.
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+
       - name: Run tests
         run: php artisan test
 
