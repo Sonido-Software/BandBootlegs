@@ -52,7 +52,7 @@ const {
 
 // One thing plays at a time: this mixer or the set player's bar.
 watch(isPlaying, (playing) => { if (playing) setPlayer.stop(); });
-watch(() => setPlayer.state.playing, (playing) => { if (playing) mixer.pause(); });
+watch(() => setPlayer.state.playing, (playing) => { if (playing) mixer.yieldTo(); });
 
 const place = computed(() => (props.set ? `song ${props.set.number} of ${props.set.total}` : ''));
 const formatBytes = (n) => (n >= 1024 ** 3 ? `${(n / 1024 ** 3).toFixed(1)} GB` : `${Math.max(1, Math.round(n / 1024 ** 2))} MB`);

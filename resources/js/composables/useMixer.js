@@ -594,6 +594,11 @@ export function useMixer(track, { send = sendReport } = {}) {
         pausedByUs = true;
         media.pause();
     };
+    /** The set player's bar starts: this play is over, not paused. */
+    const yieldTo = () => {
+        metrics.stop();
+        pause();
+    };
     const togglePlay = () => {
         if (!audioReady.value) return;
         if (isPlaying.value) return pause();
@@ -653,6 +658,6 @@ export function useMixer(track, { send = sendReport } = {}) {
         // Whole mix
         currentMix, applyMix, automixAvailable, automixApplied, runAutomix, resetAutomix, mixerUnavailable,
         // Playing
-        start, audioReady, loadError, isPlaying, currentTime, duration, togglePlay, pause, seek,
+        start, audioReady, loadError, isPlaying, currentTime, duration, togglePlay, yieldTo, seek,
     };
 }

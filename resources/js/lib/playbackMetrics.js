@@ -108,9 +108,11 @@ export function createPlaybackMetrics({ player, send, about, now = () => perform
     };
 
     // --- the page ---
+    const stop = () => { if (play) end(play.paused ? 'paused' : 'left'); };
+
     const leave = () => {
         loaded('left');
-        if (play) end(play.paused ? 'paused' : 'left');
+        stop();
     };
 
     const onVisibility = () => {
@@ -189,6 +191,8 @@ export function createPlaybackMetrics({ player, send, about, now = () => perform
         }),
         end: safe(end),
         leave: onLeave,
+        /** The other player took over. The page stays, so a mixer may still be loading. */
+        stop: safe(stop),
         /** A channel was pulled back in time: 'nudges' or 'snaps'. */
         count: safe((what) => { if (play) play[what]++; }),
         loading: safe(() => { loadingSince = now(); }),

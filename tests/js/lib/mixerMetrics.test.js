@@ -127,6 +127,29 @@ describe('playback metrics of the mixer', () => {
         expect(last('mixer_loaded').fallback_reason).toBe('timeout');
     });
 
+    it('tells the bar taking over from a pause', async () => {
+        await open();
+        mixer.togglePlay();
+        mixer.yieldTo();
+        expect(last('playback_ended').ending).toBe('left');
+        expect(multitrack.last.paused).toBe(true);
+
+        mixer.togglePlay();
+        mixer.togglePlay();
+        mixer.yieldTo();
+        expect(last('playback_ended').ending).toBe('paused');
+        expect(reports.filter((r) => r.event === 'playback_ended')).toHaveLength(2);
+    });
+
+    it('goes on timing a mixer that loads while the bar starts', async () => {
+        multitrack.load = () => new Promise((resolve) => { setTimeout(resolve, 1200); });
+        await open();
+        mixer.yieldTo();
+        expect(reports).toEqual([]);
+        await vi.advanceTimersByTimeAsync(1200);
+        expect(last('mixer_loaded')).toMatchObject({ result: 'ready', ready_seconds: 1.2 });
+    });
+
     it('reports people who leave before it is ready', async () => {
         multitrack.load = () => new Promise(() => {});
         await open();
