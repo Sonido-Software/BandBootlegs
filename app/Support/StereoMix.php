@@ -4,7 +4,7 @@ namespace App\Support;
 
 /**
  * Turns a track's saved mix into the ffmpeg filter graph that sums its mono
- * channels to stereo. Mirrors the browser mixer (Pages/Tracks/Show.vue): trim
+ * channels to stereo. Mirrors the browser mixer (composables/useMixer.js): trim
  * then fader, solo beats everything unsoloed, and Web Audio's equal-power pan.
  */
 class StereoMix

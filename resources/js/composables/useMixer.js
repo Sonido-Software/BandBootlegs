@@ -167,6 +167,7 @@ export function useMixer(track) {
         return (!anySolo || soloed.value[i]) && !muted.value[i];
     };
 
+    // The server's stereo version repeats this math: app/Support/StereoMix.php.
     const applyGain = (i) => {
         const node = gainNodes[i];
         if (!node || !audioCtx) return;

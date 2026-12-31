@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Jobs\RenderMix;
 use App\Models\Event;
 use App\Models\Track;
 use App\Models\TrackChannel;
@@ -372,6 +373,7 @@ class TrackTest extends TestCase
         $this->assertSame(48000, $track->sample_rate);
         $this->assertSame(30, $track->size);
         $this->assertSame(['Kick', 'Snare'], $track->channels()->pluck('label')->all());
+        Queue::assertPushed(RenderMix::class, fn (RenderMix $job) => $job->track->is($track));
     }
 
     public function test_store_assigns_the_track_to_an_owned_event(): void
