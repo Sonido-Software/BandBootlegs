@@ -155,6 +155,8 @@ const onCreate = (kind) => {
                 </nav>
 
                 <span class="spacer" />
+                <!-- The page's own button on a phone; wide screens have it in the page. -->
+                <span v-if="$slots['phone-actions']" class="sm-only"><slot name="phone-actions" /></span>
 
                 <Button class="lg-only" icon="pi pi-plus" label="New" aria-haspopup="true" @click="(e) => newPopover.toggle(e)" />
                 <button
@@ -257,14 +259,14 @@ const onCreate = (kind) => {
 :global(.dark) .brand-logo { content: url('/images/logo-dark.png'); }
 .primary-nav { display: flex; gap: 0.25rem; margin-left: 1rem; }
 .nav-link {
-    padding: 0.45rem 0.8rem;
-    border-radius: 6px;
+    padding: 12px;
+    font-size: 15px;
     text-decoration: none;
     color: var(--p-text-muted-color);
     font-weight: 500;
 }
-.nav-link:hover { color: var(--p-text-color); background: var(--p-content-hover-background); }
-.nav-link.on { color: var(--p-primary-color); }
+.nav-link:hover { color: var(--p-text-color); }
+.nav-link.on { color: var(--p-primary-color); box-shadow: inset 0 -2px 0 var(--p-primary-color); }
 .spacer { flex: 1; }
 .band-slash { color: var(--p-content-border-color); font-size: 1.5rem; font-weight: 300; margin: 0 -0.25rem; }
 .band-button {
@@ -380,7 +382,8 @@ const onCreate = (kind) => {
     .lg-only { display: none !important; }
     .sm-only { display: flex; }
     .tabbar.sm-only { display: grid; }
-    .topbar-inner { padding: 0.5rem 1rem; gap: 0.75rem; min-height: 3rem; }
+    .topbar-inner { padding: 4px 4px 4px 1rem; gap: 0.75rem; min-height: 52px; box-sizing: border-box; }
+    .back { min-height: 44px; }
     .brand-logo { height: 1.75rem; }
     .page-header { padding: 1rem 0; }
     .page-main { padding: 1.25rem 0 calc(1.25rem + var(--tabbar-height)); }

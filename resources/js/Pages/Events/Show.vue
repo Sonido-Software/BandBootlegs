@@ -1,81 +1,125 @@
 <script setup>
-import { ref, computed, onMounted, onUnmounted } from 'vue';
-import { Head, Link, router, useForm } from '@inertiajs/vue3';
+import { computed, nextTick, onBeforeUnmount, ref } from 'vue';
+import { Head, router, useForm } from '@inertiajs/vue3';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue';
-import PublicLayout from '@/Layouts/PublicLayout.vue';
+import Breadcrumbs from '@/Components/Breadcrumbs.vue';
 import Button from 'primevue/button';
-import Card from 'primevue/card';
-import Tag from 'primevue/tag';
 import Dialog from 'primevue/dialog';
 import InputText from 'primevue/inputtext';
 import Textarea from 'primevue/textarea';
 import Select from 'primevue/select';
 import DatePicker from 'primevue/datepicker';
 import MultiSelect from 'primevue/multiselect';
-import ProgressBar from 'primevue/progressbar';
 import Menu from 'primevue/menu';
 import Toast from 'primevue/toast';
 import { useToast } from 'primevue/usetoast';
 import ConfirmDialog from 'primevue/confirmdialog';
 import { useConfirm } from 'primevue/useconfirm';
-import { typeLabel, typeOptions } from '@/lib/eventTypes';
-import { useS3Upload, apiFetch } from '@/composables/useS3Upload';
-import { useSplitBeforeUpload } from '@/composables/useSplitBeforeUpload.js';
-import { useStitchedSplit } from '@/composables/useStitchedSplit.js';
-import { useChannelUpload } from '@/composables/useChannelUpload.js';
-import { isOpusEncodeSupported } from '@/lib/opusEncode.js';
+import AddToCollectionDialog from '@/Components/AddToCollectionDialog.vue';
+import CollectCard from '@/Components/CollectCard.vue';
+import InviteManager from '@/Components/InviteManager.vue';
+import MediaLightbox from '@/Components/MediaLightbox.vue';
+import MediaThumb from '@/Components/MediaThumb.vue';
+import PlayIcon from '@/Components/PlayIcon.vue';
+import QrPosterDialog from '@/Components/QrPosterDialog.vue';
+import RenameTrackDialog from '@/Components/RenameTrackDialog.vue';
+import SetList from '@/Components/SetList.vue';
 import SplitBeforeUploadDialog from '@/Components/SplitBeforeUploadDialog.vue';
 import StitchedSplitDialog from '@/Components/StitchedSplitDialog.vue';
-import QrPosterDialog from '@/Components/QrPosterDialog.vue';
-import AddToCollectionMenu from '@/Components/AddToCollectionMenu.vue';
 import TransferToBandDialog from '@/Components/TransferToBandDialog.vue';
+import UploadList from '@/Components/UploadList.vue';
+import { apiFetch } from '@/composables/useS3Upload';
 import { useBandTransfer } from '@/composables/useBandTransfer';
+import { useChannelUpload } from '@/composables/useChannelUpload.js';
+import { useEventMediaUpload } from '@/composables/useEventMediaUpload';
+import { useSetOrder } from '@/composables/useSetOrder';
+import { useSetPlayback } from '@/composables/useSetPlayback';
+import { useSplitBeforeUpload } from '@/composables/useSplitBeforeUpload.js';
+import { useStitchedSplit } from '@/composables/useStitchedSplit.js';
+import { toDateString } from '@/lib/dates';
+import { typeLabel, typeOptions } from '@/lib/eventTypes';
+import { formatDay, formatTotal, setSummary } from '@/lib/format';
 import { useNewActions } from '@/lib/newActions';
+import { isOpusEncodeSupported } from '@/lib/opusEncode.js';
 
+// The band's own page for an event. What fans see is Events/Shared.
 const props = defineProps({
     event: { type: Object, required: true },
     types: { type: Array, default: () => [] },
     assignableTracks: { type: Array, default: () => [] },
-    canEdit: { type: Boolean, default: true },
     breadcrumbs: { type: Array, default: () => [] },
 });
 
-const mediaDownloadAllUrl = computed(() => props.event.media_download_all_url ?? null);
-
-// Owners get the app chrome; public share links render under a guest layout.
-const Layout = props.canEdit ? AuthenticatedLayout : PublicLayout;
-// Toast is available to public viewers too so upload validation errors surface
-// during share-link contributions. Confirm dialogs stay owner-only — public
-// viewers don't have destructive actions.
 const toast = useToast();
-const confirm = props.canEdit ? useConfirm() : null;
+const confirm = useConfirm();
 const { canTransfer, transferTarget, openTransfer } = useBandTransfer();
-
-const options = computed(() => typeOptions(props.types));
-const tracks = computed(() => props.event.tracks ?? []);
-const media = computed(() => props.event.media ?? []);
 
 const refresh = () => router.reload({ only: ['event', 'assignableTracks'], preserveScroll: true });
 
-const formatDate = (iso) => iso
-    ? new Date(iso + 'T00:00:00').toLocaleDateString(undefined, { year: 'numeric', month: 'long', day: 'numeric' })
-    : null;
+// "Live show · Sat, Dec 19, 2026 · Portland"
+const meta = computed(() => [typeLabel(props.event.type), formatDay(props.event.event_date), props.event.location].filter(Boolean).join(' · '));
 
-const formatBytes = (n) => {
-    if (n == null) return '';
-    const u = ['B', 'KB', 'MB', 'GB'];
-    let i = 0;
-    while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
-    return `${n.toFixed(i ? 1 : 0)} ${u[i]}`;
+// --- The set -----------------------------------------------------------------
+const { tracks, move } = useSetOrder({
+    read: () => props.event.tracks,
+    save: async (ids) => (await apiFetch(route('events.tracks.order', props.event.id), { method: 'PATCH', body: { track_ids: ids } })).ok,
+    reload: (done) => router.reload({ only: ['event'], preserveScroll: true, onSuccess: done }),
+    onError: () => {
+        toast.add({ severity: 'error', summary: 'Could not save the order', life: 4000 });
+        refresh();
+    },
+});
+
+const { songs, playingId, playAll, tap } = useSetPlayback(
+    `event-${props.event.id}`,
+    () => ({ artist: props.event.band, tracks: tracks.value }),
+);
+
+const editingOrder = ref(false);
+const moveNote = ref(''); // read out by screen readers
+const moveSong = async (track, index, by) => {
+    move(index, by);
+    moveNote.value = `${track.name} is now song ${index + by + 1} of ${tracks.value.length}`;
+    // Moving the row takes focus off its button; at either end that button is off, so use the other.
+    await nextTick();
+    const row = document.querySelector(`[data-move="${track.id}"]`);
+    (row?.querySelector(`button[data-by="${by}"]:not(:disabled)`) ?? row?.querySelector('button:not(:disabled)'))?.focus();
 };
 
-// mm:ss for a track's playable length; null when peaks haven't been extracted yet.
-const formatDuration = (s) => {
-    if (s == null) return null;
-    const m = Math.floor(s / 60);
-    const sec = Math.round(s % 60);
-    return `${m}:${String(sec).padStart(2, '0')}`;
+const songMenu = ref(null);
+const menuSong = ref(null);
+const renameTarget = ref(null);
+const collectionTarget = ref(null);
+const songMenuItems = computed(() => {
+    const track = menuSong.value;
+    if (!track) return [];
+    return [
+        { label: 'Open mixer', icon: 'pi pi-sliders-h', command: () => router.visit(track.show_url) },
+        { label: 'Rename', icon: 'pi pi-pencil', command: () => { renameTarget.value = track; } },
+        { label: 'Add to collection', icon: 'pi pi-folder-plus', command: () => { collectionTarget.value = { type: 'track', ids: [track.id], name: track.name }; } },
+        { label: 'Take out of event', icon: 'pi pi-times', command: () => router.delete(route('events.tracks.detach', [props.event.id, track.id]), { preserveScroll: true }) },
+        ...(canTransfer.value
+            ? [{ label: 'Move to another band', icon: 'pi pi-arrow-right-arrow-left', command: () => openTransfer('track', track) }]
+            : []),
+    ];
+});
+const openSongMenu = (e, track) => {
+    menuSong.value = track;
+    songMenu.value.toggle(e);
 };
+
+// A new song can play once its stereo version is made, a moment after the
+// upload. Look again for a while, not forever: old songs may have none.
+let mixTimer = null;
+const watchForMixes = () => {
+    clearInterval(mixTimer);
+    let looks = 0;
+    mixTimer = setInterval(() => {
+        if (++looks > 24 || songs.value.length === tracks.value.length) return clearInterval(mixTimer);
+        refresh();
+    }, 5000);
+};
+onBeforeUnmount(() => clearInterval(mixTimer));
 
 // --- Editing the event details -----------------------------------------------
 const showEdit = ref(false);
@@ -86,12 +130,7 @@ const editForm = useForm({
     location: props.event.location ?? '',
     description: props.event.description ?? '',
 });
-
-const toDateString = (d) => {
-    if (!d) return null;
-    const date = d instanceof Date ? d : new Date(d);
-    return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
-};
+const options = computed(() => typeOptions(props.types));
 
 const submitEdit = () => {
     editForm
@@ -103,7 +142,7 @@ const submitEdit = () => {
 };
 
 const confirmDeleteEvent = () => confirm.require({
-    message: `Delete "${props.event.name}"? Its tracks and media stay in your library; only the event is removed.`,
+    message: `Delete "${props.event.name}"? Its songs, photos and videos stay in your library; only the event is removed.`,
     header: 'Delete event',
     icon: 'pi pi-exclamation-triangle',
     acceptClass: 'p-button-danger',
@@ -131,24 +170,35 @@ const unshare = async () => {
     if (res.ok) { shareUrl.value = null; toast.add({ severity: 'info', summary: 'Sharing disabled', life: 2500 }); }
 };
 
-// The header keeps one share button and one overflow; the rest live in menus
-// so the row fits on a phone.
 const shareMenu = ref(null);
-const shareMenuItems = computed(() => [
+const shareMenuItems = [
     { label: 'Copy link', icon: 'pi pi-copy', command: copyShare },
+    { label: 'See what fans see', icon: 'pi pi-external-link', command: () => window.open(shareUrl.value, '_blank', 'noopener') },
     { separator: true },
     { label: 'Stop sharing', icon: 'pi pi-times', command: unshare },
-]);
+];
 const moreMenu = ref(null);
 const moreMenuItems = computed(() => [
     { label: 'Edit event', icon: 'pi pi-pencil', command: () => { showEdit.value = true; } },
+    ...(props.event.app_link
+        ? [{ label: `View in ${props.event.app_link.name}`, icon: 'pi pi-external-link', url: props.event.app_link.url, target: '_blank' }]
+        : []),
     ...(canTransfer.value
         ? [{ label: 'Move to another band', icon: 'pi pi-arrow-right-arrow-left', command: () => openTransfer('event', props.event) }]
         : []),
     { label: 'Delete event', icon: 'pi pi-trash', class: 'menu-danger', command: () => confirmDeleteEvent() },
 ]);
 
-// --- Assigning tracks --------------------------------------------------------
+// --- Adding songs ------------------------------------------------------------
+const addMenu = ref(null);
+const addMenuItems = computed(() => [
+    { label: 'Upload songs', icon: 'pi pi-upload', command: () => trackInput.value.click() },
+    { label: 'Split a long recording', icon: 'pi pi-objects-column', command: () => stitchedTrackInput.value.click() },
+    ...(props.assignableTracks.length
+        ? [{ label: 'Add from the library', icon: 'pi pi-list', command: () => { showAddTracks.value = true; } }]
+        : []),
+]);
+
 const showAddTracks = ref(false);
 const selectedTrackIds = ref([]);
 
@@ -160,57 +210,14 @@ const submitAddTracks = () => {
     });
 };
 
-const removeTrack = (track) => router.delete(route('events.tracks.detach', [props.event.id, track.id]), { preserveScroll: true });
-
 // --- Media uploads -----------------------------------------------------------
-const ALLOWED = [
-    'image/jpeg', 'image/png', 'image/webp', 'image/gif',
-    'video/mp4', 'video/quicktime', 'video/webm', 'video/x-matroska',
-];
-const mediaInput = ref(null);
-
-// Upload routes come from the server so the same component handles owner and
-// public-share uploads — they hit different endpoints scoped to either the
-// user or the event's share token.
-const mediaUploadRoutes = computed(() => props.event.media_upload_routes ?? null);
-const canUploadMedia = computed(() => !!mediaUploadRoutes.value);
-
-const { uploads, addFiles } = useS3Upload({
-    routes: mediaUploadRoutes.value ?? {},
-    initBody: (file) => ({ filename: file.name, size: file.size, content_type: file.type }),
-    validate: (file) => ALLOWED.includes(file.type) ? null : 'unsupported file type',
-    finalize: (file, key) => new Promise((resolve, reject) => {
-        const body = {
-            s3_key: key,
-            original_name: file.name,
-            mime: file.type,
-            size: file.size,
-        };
-        // The owner endpoint needs event_id in the body (it's not in the URL);
-        // the share endpoint takes the event from its route binding instead.
-        if (props.canEdit) body.event_id = props.event.id;
-        router.post(mediaUploadRoutes.value.store, body, {
-            preserveScroll: true, preserveState: true, onSuccess: resolve, onError: reject,
-        });
-    }),
-    onUploaded: (file) => toast?.add({ severity: 'success', summary: 'Uploaded', detail: file.name, life: 3000 }),
-    onError: (file, message) => toast?.add({ severity: 'error', summary: 'Upload failed', detail: `${file?.name}: ${message}`, life: 5000 }),
-});
-
-const pickMedia = () => mediaInput.value?.click();
-const onMediaSelected = (event) => {
-    const files = Array.from(event.target.files || []);
-    event.target.value = '';
-    uploadMediaFiles(files);
-};
+const { uploads, addFiles, onPicked: onMediaPicked } = useEventMediaUpload(props.event.media_upload_routes, { event_id: props.event.id });
 const uploadMediaFiles = (files) => {
     section.value = 'media';
     addFiles(files);
 };
 
 // --- Track uploads (audio, straight into this event) -------------------------
-const trackInput = ref(null);
-
 // Browser-side ingestion: a (multi-channel) WAV blob is encoded to per-channel
 // Opus locally, then only the compressed channels are uploaded. The dialog
 // outputs and the direct picker both funnel through uploadTrackBlob.
@@ -240,6 +247,7 @@ const uploadTrackBlob = async (file) => {
         trackUploads.value = trackUploads.value.filter((u) => u !== entry.value);
         toast?.add({ severity: 'success', summary: 'Uploaded', detail: entry.value.name, life: 3000 });
         refresh();
+        watchForMixes();
     } catch (err) {
         entry.value.status = 'error';
         toast?.add({ severity: 'error', summary: 'Upload failed', detail: `${entry.value.name}: ${err?.message || 'error'}`, life: 5000 });
@@ -258,7 +266,7 @@ const {
     onSplitCancel: onTrackSplitCancel,
 } = useSplitBeforeUpload((file) => uploadTrackBlob(file));
 
-const pickTrack = () => trackInput.value?.click();
+const trackInput = ref(null);
 const onTrackSelected = (event) => {
     const files = Array.from(event.target.files || []);
     event.target.value = '';
@@ -280,7 +288,6 @@ const {
 } = useStitchedSplit((file) => uploadTrackBlob(file));
 
 const stitchedTrackInput = ref(null);
-const pickStitchedTracks = () => stitchedTrackInput.value?.click();
 const onStitchedTracksSelected = (event) => {
     const files = Array.from(event.target.files || []);
     event.target.value = '';
@@ -302,36 +309,25 @@ const stitchTrackFiles = (files) => {
 };
 
 // "+ New" picks made on this page land in this event.
-if (props.canEdit) {
-    useNewActions(
-        { tracks: uploadTrackFiles, stitch: stitchTrackFiles, media: uploadMediaFiles },
-        { target: props.event.name },
-    );
-}
+useNewActions(
+    { tracks: uploadTrackFiles, stitch: stitchTrackFiles, media: uploadMediaFiles },
+    { target: props.event.name },
+);
 
-// --- Sections ----------------------------------------------------------------
-// Desktop stacks the sections with a sticky jump bar; phones show one at a time
-// as tabs. `section` drives the phone tabs; on desktop the bar just scrolls.
+// --- Phone tabs --------------------------------------------------------------
+// Phones show one section at a time; wider screens show them all.
 const section = ref('tracks');
-const sectionTabs = computed(() => [
-    { key: 'tracks', label: 'Tracks', count: tracks.value.length },
-    { key: 'media', label: 'Photos & videos', count: media.value.length },
-    ...(props.canEdit ? [{ key: 'invite', label: 'Collect uploads', count: null }] : []),
+const tabs = computed(() => [
+    { key: 'tracks', label: 'Songs', count: tracks.value.length },
+    { key: 'media', label: 'Photos', count: media.value.length },
+    { key: 'collect', label: 'Collect' },
 ]);
-const goSection = (key) => {
-    section.value = key;
-    if (!window.matchMedia('(max-width: 640px)').matches) {
-        document.getElementById(`section-${key}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
-};
 
-const confirmDeleteMedia = (item) => confirm.require({
-    message: `Delete "${item.name}"? This cannot be undone.`,
-    header: 'Delete media',
-    icon: 'pi pi-exclamation-triangle',
-    acceptClass: 'p-button-danger',
-    accept: () => router.delete(route('media.destroy', item.id), { preserveScroll: true }),
-});
+// --- Photos and videos -------------------------------------------------------
+const media = computed(() => props.event.media);
+const PREVIEW = 6;
+const showAllMedia = ref(false);
+const openItem = ref(null);
 
 const shareMedia = async (item) => {
     const res = await apiFetch(route('media.share', item.id), { method: 'POST' });
@@ -341,83 +337,25 @@ const shareMedia = async (item) => {
     toast.add({ severity: 'success', summary: 'Link copied', detail: url, life: 3000 });
 };
 
-// --- Collecting uploads (anonymous contribution links) -----------------------
-const invites = computed(() => props.event.invites ?? []);
-const inviteForm = useForm({ label: '', expires_at: null });
-
-const submitInvite = () => {
-    inviteForm
-        // Expire at the end of the chosen day so "today" isn't already past.
-        .transform((data) => ({ ...data, expires_at: data.expires_at ? `${toDateString(data.expires_at)} 23:59:59` : null }))
-        .post(route('events.invites.store', props.event.id), {
-            preserveScroll: true,
-            onSuccess: () => inviteForm.reset(),
-        });
-};
-
-const copyInvite = (invite) => {
-    navigator.clipboard?.writeText(invite.url);
-    toast.add({ severity: 'success', summary: 'Upload link copied', detail: invite.url, life: 3000 });
-};
-
-// Printable QR poster for an upload link, to show or print at the event.
-const qrInvite = ref(null);
-const qrVisible = ref(false);
-const openQr = (invite) => { qrInvite.value = invite; qrVisible.value = true; };
-
-const revokeInvite = (invite) => confirm.require({
-    message: `Revoke this upload link${invite.label ? ` ("${invite.label}")` : ''}? Anyone holding it can no longer upload. Photos and videos already collected stay.`,
-    header: 'Revoke upload link',
+const confirmDeleteMedia = (item) => confirm.require({
+    message: `Delete "${item.name}"? This cannot be undone.`,
+    header: item.kind === 'video' ? 'Delete video' : 'Delete photo',
     icon: 'pi pi-exclamation-triangle',
     acceptClass: 'p-button-danger',
-    accept: () => router.delete(route('events.invites.destroy', [props.event.id, invite.id]), { preserveScroll: true }),
+    accept: () => {
+        openItem.value = null;
+        router.delete(route('media.destroy', item.id), { preserveScroll: true });
+    },
 });
 
-// --- Image lightbox ----------------------------------------------------------
-const lightbox = ref(null);
-// Optimistic preview rotation (degrees) layered on the currently-shown
-// rendition while the re-transcode runs in the background; resets each open.
-const previewRotation = ref(0);
-const openLightbox = (item) => { lightbox.value = item; previewRotation.value = 0; };
-
-// Prev/next step through the media grid in display order; arrow keys work
-// while the lightbox is open. Escape is handled by the Dialog itself.
-const lightboxIndex = computed(() => lightbox.value ? media.value.findIndex((m) => m.id === lightbox.value.id) : -1);
-const hasPrev = computed(() => lightboxIndex.value > 0);
-const hasNext = computed(() => lightboxIndex.value > -1 && lightboxIndex.value < media.value.length - 1);
-const stepLightbox = (delta) => {
-    const next = media.value[lightboxIndex.value + delta];
-    if (next) openLightbox(next);
-};
-const transferFromLightbox = () => {
-    const item = lightbox.value;
-    lightbox.value = null;
+const transferMedia = (item) => {
+    openItem.value = null;
     openTransfer('media', item);
 };
-const onLightboxKey = (e) => {
-    if (!lightbox.value || e.target.closest?.('input, textarea')) return;
-    if (e.key === 'ArrowLeft') { e.preventDefault(); stepLightbox(-1); }
-    if (e.key === 'ArrowRight') { e.preventDefault(); stepLightbox(1); }
-};
-onMounted(() => window.addEventListener('keydown', onLightboxKey));
-onUnmounted(() => window.removeEventListener('keydown', onLightboxKey));
 
-// Keep a rotated video fitting the viewport by swapping the width/height caps
-// on the quarter-turns.
-const lightboxVideoStyle = computed(() => {
-    const deg = ((previewRotation.value % 360) + 360) % 360;
-    const swapped = deg === 90 || deg === 270;
-    return {
-        transform: `rotate(${deg}deg)`,
-        maxWidth: swapped ? '85vh' : '90vw',
-        maxHeight: swapped ? '90vw' : '85vh',
-    };
-});
-
-const rotateVideo = (direction) => {
-    if (!lightbox.value) return;
-    previewRotation.value += direction === 'cw' ? 90 : -90;
-    router.post(route('media.rotate', lightbox.value.id), { direction }, {
+const rotateVideo = (item, direction, turn) => {
+    turn(direction === 'cw' ? 90 : -90);
+    router.post(route('media.rotate', item.id), { direction }, {
         preserveScroll: true,
         preserveState: true,
         onSuccess: () => toast.add({
@@ -428,15 +366,28 @@ const rotateVideo = (direction) => {
         }),
     });
 };
+
+// --- Collecting uploads (anonymous contribution links) -----------------------
+const showInvites = ref(false);
+const copyInvite = (invite) => {
+    navigator.clipboard?.writeText(invite.url);
+    toast.add({ severity: 'success', summary: 'Upload link copied', detail: invite.url, life: 3000 });
+};
+
+// Printable QR poster for an upload link, to show or print at the event.
+const qrInvite = ref(null);
+const qrVisible = ref(false);
+const openQr = (invite) => { qrInvite.value = invite; qrVisible.value = true; };
 </script>
 
 <template>
     <Head :title="event.name" />
     <Toast />
-    <ConfirmDialog v-if="canEdit" />
-    <TransferToBandDialog v-if="canEdit" v-model:target="transferTarget" />
+    <ConfirmDialog />
+    <TransferToBandDialog v-model:target="transferTarget" />
+    <AddToCollectionDialog v-model:target="collectionTarget" />
+    <RenameTrackDialog v-model:target="renameTarget" @renamed="refresh" />
     <SplitBeforeUploadDialog
-        v-if="canEdit"
         v-model:visible="trackSplitDialogVisible"
         :file="pendingTrackSplitFile"
         @commit="onTrackSplitCommit"
@@ -444,220 +395,118 @@ const rotateVideo = (direction) => {
         @cancel="onTrackSplitCancel"
     />
     <StitchedSplitDialog
-        v-if="canEdit"
         v-model:visible="trackStitchedDialogVisible"
         :files="pendingTrackStitchedFiles"
         @commit="onTrackStitchedCommit"
         @cancel="onTrackStitchedCancel"
     />
-    <QrPosterDialog
-        v-if="canEdit"
-        v-model:visible="qrVisible"
-        :url="qrInvite?.url"
-        :event-name="event.name"
-        :label="qrInvite?.label"
-    />
-    <component :is="Layout" :breadcrumbs="breadcrumbs">
-        <template #header>
-            <div class="header">
-                <div class="title-block">
-                    <h2 class="page-title">{{ event.name }}</h2>
-                    <div class="meta">
-                        <Tag :value="typeLabel(event.type)" severity="secondary" />
-                        <span v-if="event.event_date">{{ formatDate(event.event_date) }}</span>
-                    </div>
-                    <div class="summary">
-                        <span><i class="pi pi-volume-up" /> {{ tracks.length }} {{ tracks.length === 1 ? 'track' : 'tracks' }}</span>
-                        <span><i class="pi pi-images" /> {{ media.length }} photos &amp; videos</span>
-                        <span v-if="event.location"><i class="pi pi-map-marker" /> {{ event.location }}</span>
-                        <a v-if="event.app_link" :href="event.app_link.url" target="_blank" rel="noopener" class="app-link">
-                            <i class="pi pi-external-link" aria-hidden="true" /> View in {{ event.app_link.name }}
-                        </a>
-                    </div>
-                </div>
-                <div v-if="canEdit" class="actions">
-                    <Button v-if="shareUrl" icon="pi pi-chevron-down" iconPos="right" label="Shared" severity="success" outlined aria-haspopup="true" @click="(e) => shareMenu.toggle(e)" />
-                    <Button v-else icon="pi pi-share-alt" label="Share" severity="secondary" outlined @click="share" />
-                    <Menu ref="shareMenu" :model="shareMenuItems" :popup="true" />
-                    <Button icon="pi pi-ellipsis-v" severity="secondary" text rounded aria-label="More actions" aria-haspopup="true" @click="(e) => moreMenu.toggle(e)" />
-                    <Menu ref="moreMenu" :model="moreMenuItems" :popup="true" />
-                </div>
-            </div>
+    <QrPosterDialog v-model:visible="qrVisible" :url="qrInvite?.url" :event-name="event.name" :label="qrInvite?.label" />
+    <Menu ref="shareMenu" :model="shareMenuItems" :popup="true" />
+    <Menu ref="moreMenu" :model="moreMenuItems" :popup="true" />
+    <Menu ref="addMenu" :model="addMenuItems" :popup="true" />
+    <Menu ref="songMenu" :model="songMenuItems" :popup="true" />
+
+    <MediaLightbox v-model:item="openItem" :items="media">
+        <template #actions="{ item, rotate }">
+            <button type="button" class="action" @click="shareMedia(item)"><i class="pi pi-share-alt" aria-hidden="true" />Share</button>
+            <button type="button" class="action" @click="collectionTarget = { type: 'media', ids: [item.id], name: item.name }"><i class="pi pi-folder-plus" aria-hidden="true" />Collect</button>
+            <template v-if="item.kind === 'video'">
+                <button type="button" class="action" aria-label="Rotate left" @click="rotateVideo(item, 'ccw', rotate)"><i class="pi pi-replay" aria-hidden="true" /></button>
+                <button type="button" class="action" aria-label="Rotate right" @click="rotateVideo(item, 'cw', rotate)"><i class="pi pi-refresh" aria-hidden="true" /></button>
+            </template>
+            <button v-if="canTransfer" type="button" class="action" @click="transferMedia(item)"><i class="pi pi-arrow-right-arrow-left" aria-hidden="true" />Move</button>
+            <button type="button" class="action danger" @click="confirmDeleteMedia(item)"><i class="pi pi-trash" aria-hidden="true" />Delete</button>
+        </template>
+    </MediaLightbox>
+
+    <AuthenticatedLayout :breadcrumbs="breadcrumbs">
+        <template #phone-actions>
+            <button type="button" class="more" aria-label="More for this event" aria-haspopup="true" @click="(e) => moreMenu.toggle(e)"><i class="pi pi-ellipsis-h" aria-hidden="true" /></button>
         </template>
 
-        <div class="stack">
-            <p v-if="event.description" class="description">{{ event.description }}</p>
+        <input ref="trackInput" type="file" accept=".wav,audio/wav" multiple hidden @change="onTrackSelected" />
+        <input ref="stitchedTrackInput" type="file" accept=".wav,audio/wav" multiple hidden @change="onStitchedTracksSelected" />
 
-            <nav class="section-tabs" aria-label="Event sections">
-                <button
-                    v-for="t in sectionTabs"
-                    :key="t.key"
-                    type="button"
-                    class="section-tab"
-                    :class="{ on: section === t.key }"
-                    @click="goSection(t.key)"
-                >
-                    {{ t.label }} <span v-if="t.count != null" class="tab-count">{{ t.count }}</span>
-                </button>
-            </nav>
+        <header class="head">
+            <div class="title">
+                <Breadcrumbs :items="breadcrumbs" class="wide-only" />
+                <h1>{{ event.name }}</h1>
+                <p>
+                    {{ meta }}
+                    <span v-if="event.app_link" class="wide-only"> · <a :href="event.app_link.url" target="_blank" rel="noopener">View in {{ event.app_link.name }}</a></span>
+                </p>
+            </div>
+            <div class="buttons">
+                <button v-if="tracks.length" type="button" class="btn btn-primary" :disabled="!songs.length" @click="playAll"><PlayIcon />Play the set</button>
+                <button v-if="shareUrl" type="button" class="btn btn-outline" aria-haspopup="true" @click="(e) => shareMenu.toggle(e)"><i class="pi pi-check" aria-hidden="true" />Shared</button>
+                <button v-else type="button" class="btn btn-outline" @click="share"><i class="pi pi-share-alt" aria-hidden="true" />Share</button>
+                <button type="button" class="btn btn-outline wide-only" aria-haspopup="true" @click="(e) => moreMenu.toggle(e)"><i class="pi pi-ellipsis-h" aria-hidden="true" />More</button>
+            </div>
+        </header>
+        <p v-if="event.description" class="description">{{ event.description }}</p>
 
-            <!-- Tracks -->
-            <section id="section-tracks" class="event-section" :class="{ 'tab-off': section !== 'tracks' }">
-                <div class="section-head">
-                    <h3>Tracks</h3>
-                    <template v-if="canEdit">
-                        <!-- Hidden file pickers; the visible upload buttons live below. -->
-                        <input ref="trackInput" type="file" accept=".wav,audio/wav" multiple style="display:none" @change="onTrackSelected" />
-                        <input ref="stitchedTrackInput" type="file" accept=".wav,audio/wav" multiple style="display:none" @change="onStitchedTracksSelected" />
-                        <Button v-if="assignableTracks.length" icon="pi pi-plus" label="Add existing" size="small" text @click="showAddTracks = true" />
-                    </template>
-                </div>
+        <nav class="tabs" aria-label="Event sections">
+            <button v-for="t in tabs" :key="t.key" type="button" :class="{ on: section === t.key }" :aria-current="section === t.key ? 'true' : undefined" @click="section = t.key">
+                {{ t.label }} <template v-if="t.count != null">{{ t.count }}</template>
+            </button>
+        </nav>
 
-                <Card v-if="canEdit && trackUploads.length" class="uploads">
-                    <template #content>
-                        <div v-for="u in trackUploads" :key="u.name" class="upload-row">
-                            <div class="upload-name"><i class="pi pi-cloud-upload" /> <span>{{ u.name }}</span> <Tag :value="u.status" /></div>
-                            <ProgressBar :value="u.progress" />
-                        </div>
-                    </template>
-                </Card>
-
-                <div v-if="!tracks.length" class="empty">
-                    <i class="pi pi-volume-up" />
-                    <p>No tracks in this event yet.</p>
-                    <div v-if="canEdit" class="empty-actions">
-                        <Button label="Upload a track" icon="pi pi-upload" size="small" @click="pickTrack" />
-                        <Button label="Stitch & split" icon="pi pi-objects-column" severity="secondary" outlined size="small" @click="pickStitchedTracks" />
+        <div class="columns">
+            <section class="card songs" :class="{ off: section !== 'tracks' }" aria-label="Songs">
+                <div class="card-head">
+                    <h2 class="wide-only">Set list <span>{{ setSummary(tracks) }}</span></h2>
+                    <span class="phone-only summary">{{ ['In set order', formatTotal(tracks.reduce((sum, t) => sum + (t.duration_seconds ?? 0), 0))].filter(Boolean).join(', ') }}</span>
+                    <div class="links">
+                        <button v-if="tracks.length > 1" type="button" class="link" :aria-pressed="editingOrder" @click="editingOrder = !editingOrder">{{ editingOrder ? 'Done' : 'Edit order' }}</button>
+                        <button type="button" class="link" aria-haspopup="true" @click="(e) => addMenu.toggle(e)">Add songs</button>
                     </div>
                 </div>
-                <Card v-else>
-                    <template #content>
-                        <div v-if="canEdit" class="card-actions">
-                            <Button icon="pi pi-upload" label="Upload a track" size="small" outlined @click="pickTrack" />
-                            <Button icon="pi pi-objects-column" label="Stitch & split" size="small" outlined severity="secondary" @click="pickStitchedTracks" />
-                        </div>
-                        <div class="track-list">
-                            <div v-for="(track, i) in tracks" :key="track.id" class="track-row">
-                                <div class="track-head">
-                                    <span class="track-num">{{ i + 1 }}</span>
-                                    <Link :href="track.show_url" class="track-link">{{ track.name }}</Link>
-                                    <span v-if="formatDuration(track.duration_seconds)" class="track-dur">{{ formatDuration(track.duration_seconds) }}</span>
-                                    <AddToCollectionMenu v-if="canEdit" type="track" :ids="[track.id]" text rounded size="small" />
-                                    <Button v-if="canEdit && canTransfer" icon="pi pi-arrow-right-arrow-left" severity="secondary" text rounded size="small" aria-label="Move to another band" title="Move to another band" @click="openTransfer('track', track)" />
-                                    <Button v-if="canEdit" icon="pi pi-times" severity="secondary" text rounded size="small" aria-label="Remove from event" @click="removeTrack(track)" />
-                                </div>
-                                <Tag v-if="!track.ready" severity="warn" value="Processing" />
-                            </div>
-                        </div>
+                <div v-if="trackUploads.length" class="uploads"><UploadList :uploads="trackUploads" /></div>
+                <p class="visually-hidden" aria-live="polite">{{ moveNote }}</p>
+                <SetList v-if="tracks.length" :tracks="tracks" :playing-id="playingId" @tap="tap">
+                    <template #actions="{ track, index }">
+                        <span v-if="editingOrder" class="move" :data-move="track.id">
+                            <button type="button" data-by="-1" :disabled="index === 0" :aria-label="`Move ${track.name} up`" @click="moveSong(track, index, -1)"><i class="pi pi-arrow-up" aria-hidden="true" /></button>
+                            <button type="button" data-by="1" :disabled="index === tracks.length - 1" :aria-label="`Move ${track.name} down`" @click="moveSong(track, index, 1)"><i class="pi pi-arrow-down" aria-hidden="true" /></button>
+                        </span>
+                        <button v-else type="button" class="more" :aria-label="`More for ${track.name}`" aria-haspopup="true" @click="(e) => openSongMenu(e, track)"><i class="pi pi-ellipsis-v" aria-hidden="true" /></button>
                     </template>
-                </Card>
-            </section>
-
-            <!-- Media -->
-            <section id="section-media" class="event-section" :class="{ 'tab-off': section !== 'media' }">
-                <div class="section-head">
-                    <h3>Photos &amp; videos <span v-if="media.length" class="count-badge">{{ media.length }}</span></h3>
-                    <!-- Hidden file picker; the visible "Upload media" button lives below. -->
-                    <input v-if="canUploadMedia" ref="mediaInput" type="file" accept="image/*,video/*" multiple style="display:none" @change="onMediaSelected" />
-                    <a v-if="mediaDownloadAllUrl && media.length" :href="mediaDownloadAllUrl" download>
-                        <Button icon="pi pi-download" label="Download all" size="small" severity="secondary" outlined tabindex="-1" />
-                    </a>
-                </div>
-
-                <Card v-if="canUploadMedia && uploads.length" class="uploads">
-                    <template #content>
-                        <div v-for="u in uploads" :key="u.name" class="upload-row">
-                            <div class="upload-name"><i class="pi pi-cloud-upload" /> <span>{{ u.name }}</span> <Tag :value="u.status" /></div>
-                            <ProgressBar :value="u.progress" />
-                            <small v-if="u.error" class="upload-error">Upload failed: {{ u.error }}</small>
-                        </div>
-                    </template>
-                </Card>
-
-                <div v-if="!media.length" class="empty">
-                    <i class="pi pi-images" />
-                    <p>No photos or videos yet.</p>
-                    <Button v-if="canUploadMedia" label="Upload media" icon="pi pi-upload" size="small" @click="pickMedia" />
-                </div>
-
-                <div v-else>
-                    <div v-if="canUploadMedia" class="card-actions">
-                        <Button icon="pi pi-upload" label="Upload media" size="small" outlined @click="pickMedia" />
-                    </div>
-                    <div class="media-grid">
-                        <div v-for="item in media" :key="item.id" class="media-tile">
-                        <button class="thumb-btn" @click="openLightbox(item)" :aria-label="`Open ${item.name}`">
-                            <img v-if="item.thumb_url || (item.kind === 'image' && item.url)" :src="item.thumb_url || item.url" :alt="item.name" loading="lazy" />
-                            <div v-else class="placeholder"><i :class="item.kind === 'video' ? 'pi pi-video' : 'pi pi-image'" /></div>
-                            <span v-if="item.kind === 'video'" class="play-badge"><i class="pi pi-play-circle" /></span>
-                        </button>
-                        <div class="tile-actions">
-                            <a v-if="item.download_url" :href="item.download_url" :download="item.name" class="tile-download" aria-label="Download">
-                                <Button icon="pi pi-download" severity="secondary" text rounded size="small" tabindex="-1" />
-                            </a>
-                            <template v-if="canEdit">
-                                <AddToCollectionMenu type="media" :ids="[item.id]" text rounded size="small" />
-                                <Button icon="pi pi-share-alt" severity="secondary" text rounded size="small" aria-label="Share" @click="shareMedia(item)" />
-                                <Button v-if="canTransfer" icon="pi pi-arrow-right-arrow-left" severity="secondary" text rounded size="small" aria-label="Move to another band" title="Move to another band" @click="openTransfer('media', item)" />
-                                <Button icon="pi pi-trash" severity="danger" text rounded size="small" aria-label="Delete" @click="confirmDeleteMedia(item)" />
-                            </template>
-                        </div>
-                        <div v-if="item.contributor_name" class="tile-by" :title="item.contributor_name">{{ item.contributor_name }}</div>
-                    </div>
-                    </div>
+                </SetList>
+                <div v-else class="empty">
+                    <p>No songs in this event yet. Upload the .wav files from your mixer, or split one long recording into songs.</p>
+                    <button type="button" class="btn btn-primary" @click="trackInput.click()">Upload songs</button>
                 </div>
             </section>
 
-            <!-- Collect uploads — anonymous contribution links (owner only) -->
-            <section v-if="canEdit" id="section-invite" class="event-section" :class="{ 'tab-off': section !== 'invite' }">
-                <div class="section-head">
-                    <h3>Collect uploads</h3>
-                </div>
-                <Card>
-                    <template #content>
-                        <p class="collect-intro">
-                            Create a link you can text to band members or the audience. Anyone
-                            with it can add photos and videos straight from their phone without
-                            logging in. The uploads land in this event.
-                        </p>
+            <div class="side">
+                <section class="card pad" :class="{ off: section !== 'collect' }">
+                    <CollectCard :event-id="event.id" :invites="event.invites" @copy="copyInvite" @qr="openQr" @manage="showInvites = true" />
+                </section>
 
-                        <form class="invite-form" @submit.prevent="submitInvite">
-                            <div class="field">
-                                <label for="i-label">Label <span class="optional">(optional)</span></label>
-                                <InputText id="i-label" v-model="inviteForm.label" placeholder="e.g. Band, Audience" :invalid="!!inviteForm.errors.label" />
-                            </div>
-                            <div class="field">
-                                <label for="i-exp">Expires <span class="optional">(optional)</span></label>
-                                <DatePicker id="i-exp" v-model="inviteForm.expires_at" dateFormat="yy-mm-dd" :minDate="new Date()" showIcon iconDisplay="input" placeholder="Never" />
-                            </div>
-                            <Button type="submit" icon="pi pi-link" label="Create link" :loading="inviteForm.processing" />
-                        </form>
-
-                        <ul v-if="invites.length" class="invite-list">
-                            <li v-for="invite in invites" :key="invite.id" class="invite-row">
-                                <div class="invite-meta">
-                                    <span class="invite-label">{{ invite.label || 'Upload link' }}</span>
-                                    <span class="invite-sub">
-                                        {{ invite.uploads_count }} upload{{ invite.uploads_count === 1 ? '' : 's' }}
-                                        <template v-if="invite.expires_at"> · expires {{ formatDate(invite.expires_at.slice(0, 10)) }}</template>
-                                        <Tag v-if="!invite.active" value="Expired" severity="warn" />
-                                    </span>
-                                    <code class="invite-url">{{ invite.url }}</code>
-                                </div>
-                                <div class="invite-actions">
-                                    <Button icon="pi pi-qrcode" label="QR" size="small" severity="secondary" @click="openQr(invite)" />
-                                    <Button icon="pi pi-copy" label="Copy" size="small" severity="secondary" @click="copyInvite(invite)" />
-                                    <Button icon="pi pi-times" severity="danger" text rounded size="small" aria-label="Revoke link" @click="revokeInvite(invite)" />
-                                </div>
-                            </li>
-                        </ul>
-                    </template>
-                </Card>
-            </section>
+                <section class="card pad photos" :class="{ off: section !== 'media' }" aria-label="Photos and videos">
+                    <div class="photos-head">
+                        <h2>Photos and videos</h2>
+                        <button v-if="media.length > PREVIEW" type="button" class="link wide-only" @click="showAllMedia = !showAllMedia">{{ showAllMedia ? 'Show fewer' : `See all ${media.length}` }}</button>
+                    </div>
+                    <UploadList :uploads="uploads" />
+                    <div v-if="media.length" class="grid" :class="{ all: showAllMedia }">
+                        <MediaThumb v-for="item in media" :key="item.id" :item="item" @click="openItem = item" />
+                    </div>
+                    <p v-else class="none">No photos or videos yet.</p>
+                    <div class="buttons">
+                        <label class="btn btn-outline">Upload<input type="file" accept="image/*,video/*" multiple aria-label="Upload photos and videos" @change="onMediaPicked" /></label>
+                        <a v-if="media.length" :href="event.media_download_all_url" download class="btn btn-outline">Download all</a>
+                    </div>
+                </section>
+            </div>
         </div>
 
+        <Dialog v-model:visible="showInvites" modal header="Upload links" :style="{ width: '38rem', maxWidth: '92vw' }">
+            <InviteManager :event-id="event.id" :invites="event.invites" @copy="copyInvite" @qr="openQr" />
+        </Dialog>
+
         <!-- Edit event -->
-        <Dialog v-if="canEdit" v-model:visible="showEdit" modal header="Edit event" :style="{ width: '32rem' }">
+        <Dialog v-model:visible="showEdit" modal header="Edit event" :style="{ width: '32rem', maxWidth: '92vw' }">
             <div class="form">
                 <div class="field">
                     <label for="e-name">Name</label>
@@ -689,119 +538,88 @@ const rotateVideo = (direction) => {
         </Dialog>
 
         <!-- Add tracks -->
-        <Dialog v-if="canEdit" v-model:visible="showAddTracks" modal header="Add tracks to event" :style="{ width: '30rem' }">
-            <MultiSelect v-model="selectedTrackIds" :options="assignableTracks" optionLabel="name" optionValue="id" filter display="chip" placeholder="Select tracks" class="full" />
+        <Dialog v-model:visible="showAddTracks" modal header="Add songs from the library" :style="{ width: '30rem', maxWidth: '92vw' }">
+            <MultiSelect v-model="selectedTrackIds" :options="assignableTracks" optionLabel="name" optionValue="id" filter display="chip" placeholder="Pick songs" class="full" />
             <template #footer>
                 <Button label="Cancel" text @click="showAddTracks = false" />
                 <Button label="Add" icon="pi pi-check" :disabled="!selectedTrackIds.length" @click="submitAddTracks" />
             </template>
         </Dialog>
-
-        <!-- Image lightbox -->
-        <Dialog :visible="!!lightbox" modal dismissableMask :showHeader="false" :style="{ width: 'auto', maxWidth: '92vw' }" :class="['lightbox-dialog', lightbox?.kind === 'video' ? 'lightbox-video-dialog' : '']" @update:visible="lightbox = null">
-            <template v-if="lightbox">
-                <div v-if="canEdit && lightbox.kind === 'video'" class="rotate-toolbar">
-                    <Button icon="pi pi-replay" text rounded severity="secondary" aria-label="Rotate left" @click="rotateVideo('ccw')" />
-                    <Button icon="pi pi-refresh" text rounded severity="secondary" aria-label="Rotate right" @click="rotateVideo('cw')" />
-                </div>
-                <div v-if="canEdit" class="lightbox-toolbar">
-                    <AddToCollectionMenu type="media" :ids="[lightbox.id]" text rounded severity="secondary" />
-                    <Button v-if="canTransfer" icon="pi pi-arrow-right-arrow-left" severity="secondary" text rounded aria-label="Move to another band" title="Move to another band" @click="transferFromLightbox" />
-                </div>
-                <Button v-if="hasPrev" class="lightbox-nav lightbox-prev" icon="pi pi-chevron-left" text rounded severity="secondary" aria-label="Previous" @click="stepLightbox(-1)" />
-                <Button v-if="hasNext" class="lightbox-nav lightbox-next" icon="pi pi-chevron-right" text rounded severity="secondary" aria-label="Next" @click="stepLightbox(1)" />
-                <video v-if="lightbox.kind === 'video'" :key="lightbox.id" :src="lightbox.url" :style="lightboxVideoStyle" controls autoplay class="lightbox-img lightbox-video" />
-                <img v-else :src="lightbox.url" :alt="lightbox.name" class="lightbox-img" />
-            </template>
-        </Dialog>
-    </component>
+    </AuthenticatedLayout>
 </template>
 
 <style scoped>
-.header { display: flex; align-items: flex-start; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
-.page-title { font-size: 1.4rem; font-weight: 600; margin: 0 0 0.4rem; }
-.meta { display: flex; align-items: center; gap: 0.9rem; font-size: 0.9rem; color: var(--p-text-muted-color); }
-.meta i { margin-right: 0.25rem; }
-.summary { display: flex; align-items: center; flex-wrap: wrap; gap: 1.1rem; margin-top: 0.5rem; font-size: 0.85rem; color: var(--p-text-muted-color); }
-.summary i { margin-right: 0.3rem; }
-.app-link { color: var(--p-primary-color); }
-.app-link:hover { text-decoration: underline; }
-.actions { display: flex; align-items: center; gap: 0.4rem; }
 /* Popup menus are teleported to <body>, outside this scope. */
-:global(.menu-danger .p-menu-item-label), :global(.menu-danger .p-menu-item-icon) { color: var(--p-red-500); }
-.section-tabs { position: sticky; top: 0; z-index: 5; display: flex; gap: 0.25rem; padding: 0.4rem 0; background: var(--p-surface-50); border-bottom: 1px solid var(--p-content-border-color); overflow-x: auto; }
-.section-tab { flex: none; background: none; border: 0; border-bottom: 2px solid transparent; padding: 0.45rem 0.75rem; font: inherit; font-weight: 600; font-size: 0.9rem; color: var(--p-text-muted-color); cursor: pointer; }
-.section-tab:hover { color: var(--p-text-color); }
-.section-tab.on { color: var(--p-primary-color); border-bottom-color: var(--p-primary-color); }
-.tab-count { font-size: 0.75rem; font-weight: 600; color: var(--p-text-muted-color); }
-.event-section { scroll-margin-top: 3.5rem; }
-@media (max-width: 640px) {
-    .tab-off { display: none; }
-    .section-tab { flex: 1; padding: 0.5rem 0.25rem; font-size: 0.85rem; }
-    .stack { gap: 1rem; }
+:global(.menu-danger .p-menu-item-label), :global(.menu-danger .p-menu-item-icon) { color: var(--p-red-600); }
+.head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px; margin-bottom: 22px; }
+.title { min-width: 0; }
+h1 { margin: 4px 0 0; font-size: 36px; line-height: 1.1; letter-spacing: -0.02em; overflow-wrap: anywhere; }
+.title p { margin: 6px 0 0; font-size: 15px; color: #526077; }
+.buttons { display: flex; flex-wrap: wrap; gap: 10px; }
+.description { margin: 0 0 22px; max-width: 46rem; white-space: pre-wrap; line-height: 1.5; }
+.tabs, .phone-only { display: none; }
+.columns { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 24px; }
+.card { background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; }
+.pad { padding: 20px; }
+.songs { flex: 999 1 560px; min-width: 0; overflow: hidden; --row-height: 54px; }
+.songs :deep(li) { padding: 0 8px; }
+.songs :deep(li:last-child) { border-bottom: 0; }
+.songs :deep(.song) { font-weight: 600; }
+.side { flex: 1 1 340px; min-width: 0; display: flex; flex-direction: column; gap: 24px; }
+.card-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 8px; padding: 6px 8px 6px 20px; border-bottom: 1px solid #e2e8f0; }
+h2 { margin: 0; font-family: inherit; font-size: 17px; font-weight: 600; letter-spacing: 0; }
+h2 span, .summary { font-size: 14px; font-weight: 400; color: #526077; }
+.links { display: flex; gap: 4px; }
+.link { height: 44px; padding: 0 12px; border: 0; background: none; color: var(--p-primary-color); font: inherit; font-size: 15px; font-weight: 600; white-space: nowrap; cursor: pointer; }
+.link:hover { color: var(--p-primary-hover-color); }
+.uploads { padding: 14px 20px; border-bottom: 1px solid #e8edf3; }
+.more, .move button { width: 44px; height: 44px; flex: none; display: grid; place-items: center; padding: 0; border: 0; border-radius: 8px; background: none; color: #526077; cursor: pointer; }
+@media (hover: hover) {
+    .more:hover, .move button:hover:not(:disabled) { background: #e2e8f0; }
 }
-.stack { display: flex; flex-direction: column; gap: 2rem; }
-.description { margin: 0; white-space: pre-wrap; color: var(--p-text-color); }
-.section-head { display: flex; align-items: center; gap: 0.75rem; margin-bottom: 0.75rem; }
-.section-head h3 { font-size: 1.05rem; font-weight: 600; margin: 0; display: flex; align-items: center; gap: 0.5rem; }
-.count-badge { font-size: 0.75rem; font-weight: 600; color: var(--p-text-muted-color); background: var(--p-surface-200); border-radius: 999px; padding: 0.05rem 0.5rem; }
-.track-list { display: flex; flex-direction: column; gap: 1rem; }
-.track-row { display: flex; flex-direction: column; gap: 0.4rem; }
-.track-head { display: flex; align-items: center; gap: 0.6rem; }
-.track-num { flex: 0 0 auto; width: 1.4rem; text-align: right; font-variant-numeric: tabular-nums; color: var(--p-text-muted-color); font-size: 0.85rem; }
-.track-link { flex: 1 1 auto; min-width: 0; color: var(--p-primary-color); text-decoration: none; font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.track-link:hover { text-decoration: underline; }
-.track-dur { flex: 0 0 auto; font-variant-numeric: tabular-nums; font-size: 0.85rem; color: var(--p-text-muted-color); }
-.empty { display: flex; flex-direction: column; align-items: center; gap: 0.6rem; padding: 2.5rem 1rem; border: 1px dashed var(--p-content-border-color); border-radius: 10px; color: var(--p-text-muted-color); }
-.empty i { font-size: 1.75rem; }
-.empty p { margin: 0; }
-.uploads { margin-bottom: 1rem; }
-.card-actions { display: flex; justify-content: flex-end; gap: 0.5rem; margin-bottom: 0.75rem; }
-.empty-actions { display: flex; gap: 0.5rem; }
-.upload-row { display: flex; flex-direction: column; gap: 0.35rem; margin-bottom: 0.75rem; }
-.upload-name { display: flex; align-items: center; gap: 0.5rem; font-size: 0.875rem; }
-.upload-error { color: var(--p-red-500); }
-.media-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); gap: 0.75rem; }
-.media-tile { position: relative; }
-.thumb-btn { display: block; width: 100%; aspect-ratio: 1; padding: 0; border: 0; border-radius: 8px; overflow: hidden; cursor: pointer; background: var(--p-surface-100); }
-.thumb-btn img { width: 100%; height: 100%; object-fit: cover; display: block; }
-.placeholder { display: flex; align-items: center; justify-content: center; height: 100%; color: var(--p-text-muted-color); font-size: 2rem; }
-.play-badge { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: #fff; font-size: 2.5rem; text-shadow: 0 2px 8px rgba(0,0,0,0.5); pointer-events: none; }
-.tile-actions { position: absolute; top: 0.25rem; right: 0.25rem; display: flex; gap: 0.15rem; background: rgba(0,0,0,0.45); border-radius: 6px; opacity: 0; transition: opacity 0.12s; }
-.tile-actions :deep(.p-button) { color: #fff; }
-.tile-download { display: inline-flex; line-height: 0; }
-.media-tile:hover .tile-actions, .media-tile:focus-within .tile-actions { opacity: 1; }
-.lightbox-img { max-width: 90vw; max-height: 85vh; display: block; }
-.lightbox-video { transition: transform 0.2s ease; }
-.rotate-toolbar { position: absolute; top: 0.75rem; left: 0.75rem; z-index: 10; display: flex; gap: 0.25rem; background: rgba(0, 0, 0, 0.45); border-radius: 999px; padding: 0.15rem; }
-.rotate-toolbar :deep(.p-button) { color: #fff; }
-.lightbox-toolbar { position: absolute; top: 0.75rem; right: 0.75rem; z-index: 10; display: flex; gap: 0.25rem; background: rgba(0, 0, 0, 0.45); border-radius: 999px; padding: 0.15rem; }
-.lightbox-toolbar :deep(.p-button) { color: #fff; }
-.lightbox-nav { position: absolute; top: 50%; transform: translateY(-50%); z-index: 10; color: #fff !important; background: rgba(0, 0, 0, 0.45) !important; }
-.lightbox-prev { left: 0.75rem; }
-.lightbox-next { right: 0.75rem; }
-:global(.lightbox-dialog .p-dialog-content) { position: relative; }
-@media (max-width: 640px) {
-    :global(.lightbox-video-dialog) { width: 100vw !important; max-width: 100vw !important; height: 100dvh !important; margin: 0 !important; border-radius: 0 !important; }
-    :global(.lightbox-video-dialog .p-dialog-content) { padding: 0 !important; height: 100%; background: #000; display: flex; align-items: center; }
-    .lightbox-video { max-width: 100vw; max-height: 100dvh; width: 100%; height: 100%; object-fit: contain; }
-}
+.move { flex: none; display: flex; }
+.move button { color: var(--p-primary-color); }
+.move button:disabled { color: #cbd5e1; cursor: default; }
+.empty { display: flex; flex-direction: column; align-items: center; gap: 16px; padding: 40px 24px; text-align: center; }
+.empty p, .none { margin: 0; max-width: 28rem; line-height: 1.5; color: #526077; }
+.photos { padding-top: 12px; display: flex; flex-direction: column; gap: 10px; }
+.photos-head { display: flex; align-items: center; justify-content: space-between; min-height: 44px; }
+.photos-head .link { padding: 0; }
+.photos .buttons { margin-top: 4px; }
+.photos .buttons .btn { flex: 1; }
+.grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }
 .form { display: flex; flex-direction: column; gap: 1rem; }
-.field { display: flex; flex-direction: column; gap: 0.4rem; flex: 1; }
-.field label { font-size: 0.85rem; font-weight: 500; }
+.field { display: flex; flex-direction: column; gap: 0.4rem; flex: 1; min-width: 0; }
+.field label { font-size: 0.875rem; font-weight: 500; }
 .field :deep(.p-inputtext), .field :deep(.p-select), .field :deep(.p-datepicker) { width: 100%; }
 .field-row { display: flex; gap: 1rem; }
 .full { width: 100%; }
-.optional { font-weight: 400; color: var(--p-text-muted-color); }
-.tile-by { position: absolute; left: 0.35rem; bottom: 0.35rem; right: 0.35rem; font-size: 0.7rem; color: #fff; background: rgba(0,0,0,0.45); border-radius: 5px; padding: 0.1rem 0.35rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.collect-intro { margin: 0 0 1rem; color: var(--p-text-muted-color); font-size: 0.9rem; max-width: 42rem; }
-.invite-form { display: flex; align-items: flex-end; gap: 1rem; flex-wrap: wrap; margin-bottom: 1.25rem; }
-.invite-form .field { flex: 0 1 14rem; }
-.invite-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.75rem; }
-.invite-row { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: 0.75rem; border: 1px solid var(--p-surface-200); border-radius: 8px; }
-.invite-meta { display: flex; flex-direction: column; gap: 0.2rem; min-width: 0; }
-.invite-label { font-weight: 600; }
-.invite-sub { font-size: 0.8rem; color: var(--p-text-muted-color); display: flex; align-items: center; gap: 0.4rem; }
-.invite-url { font-size: 0.78rem; color: var(--p-text-muted-color); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 32rem; }
-.invite-actions { display: flex; align-items: center; gap: 0.25rem; flex-shrink: 0; }
+
+@media (min-width: 641px) {
+    .grid:not(.all) > :nth-child(n + 7) { display: none; }
+}
+@media (max-width: 640px) {
+    .wide-only { display: none !important; }
+    .phone-only { display: inline; }
+    .head { display: block; margin-bottom: 0; }
+    h1 { font-size: 30px; margin: 0; }
+    .head .buttons { margin-top: 14px; }
+    .head .btn { flex: 1; }
+    .description { margin: 14px 0 0; }
+    .tabs { display: flex; margin: 16px -1rem 0; border-bottom: 1px solid #cbd5e1; }
+    .tabs button { flex: 1; height: 46px; border: 0; background: none; color: #526077; font: inherit; font-size: 15px; font-weight: 600; cursor: pointer; }
+    .tabs button.on { color: var(--p-primary-color); box-shadow: inset 0 -2px 0 var(--p-primary-color); }
+    .off { display: none !important; }
+    /* Full width, edge to edge. */
+    .columns { display: block; margin: 0 -1rem; }
+    .card { border: 0; border-radius: 0; background: none; }
+    .card-head { padding: 4px 4px 4px 16px; border-bottom-color: #e8edf3; }
+    .links { gap: 0; }
+    .songs { overflow: visible; --row-height: 58px; }
+    .songs :deep(li) { padding: 0 4px; }
+    .side { display: block; }
+    .pad { padding: 16px; }
+    .field-row { flex-direction: column; }
+}
 </style>

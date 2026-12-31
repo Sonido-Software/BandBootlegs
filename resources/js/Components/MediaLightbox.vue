@@ -26,8 +26,14 @@ const mediaStyle = computed(() => {
     return deg ? { transform: `rotate(${deg}deg)`, ...(deg % 180 ? { maxWidth: '70dvh', maxHeight: '90vw' } : {}) } : {};
 });
 
+// Keys belong to the top dialog: Escape in "Add to collection" must not close
+// the photo behind it, as PrimeVue's own closeOnEscape would.
+const onTop = () => document.querySelectorAll('.p-dialog-mask').length === 1;
+
 const onKey = (e) => {
-    if (!item.value || e.target.closest?.('input, textarea, video')) return;
+    if (!item.value || !onTop()) return;
+    if (e.key === 'Escape') { item.value = null; return; }
+    if (e.target.closest?.('input, textarea, video')) return;
     if (e.key === 'ArrowLeft' && previous.value) { e.preventDefault(); item.value = previous.value; }
     if (e.key === 'ArrowRight' && next.value) { e.preventDefault(); item.value = next.value; }
 };
@@ -36,7 +42,7 @@ onUnmounted(() => window.removeEventListener('keydown', onKey));
 </script>
 
 <template>
-    <Dialog :visible="!!item" modal dismissableMask :showHeader="false" class="media-lightbox" @update:visible="item = null">
+    <Dialog :visible="!!item" modal dismissableMask :closeOnEscape="false" :showHeader="false" class="media-lightbox" @update:visible="item = null">
         <template v-if="item">
             <header class="bar">
                 <div class="what">
