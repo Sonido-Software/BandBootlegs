@@ -201,6 +201,7 @@ class SetOrderTest extends TestCase
 
         $this->get(route('events.shared.track-show', ['event-token', $b]))
             ->assertInertia(fn ($page) => $page
+                ->where('track.event_id', $this->event->id) // playback reports name the show by number
                 ->where('set.event', $this->event->name)
                 ->where('set.band', $this->event->band->name)
                 ->where('set.number', 2)

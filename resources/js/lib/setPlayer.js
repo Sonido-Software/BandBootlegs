@@ -1,4 +1,6 @@
 import { reactive, computed } from 'vue';
+import { createPlaybackMetrics } from '@/lib/playbackMetrics';
+import { sendReport } from '@/lib/playbackReport';
 
 // Plays songs' stereo versions, one after the other. It lives outside any page
 // (app.js mounts its bar next to the Inertia page), so music carries on as the
@@ -32,7 +34,7 @@ export const playable = (tracks) => tracks
     }))
     .filter((song) => song.url);
 
-export function createSetPlayer({ createAudio = () => new Audio(), mediaSession = globalThis.navigator?.mediaSession } = {}) {
+export function createSetPlayer({ createAudio = () => new Audio(), mediaSession = globalThis.navigator?.mediaSession, send = sendReport } = {}) {
     const state = reactive({
         source: null, // which set is playing, e.g. "event-12"
         artist: '',
@@ -46,6 +48,14 @@ export function createSetPlayer({ createAudio = () => new Audio(), mediaSession 
 
     let audio = null;
     let retried = false;
+    let showId = null;
+    let pausedByUs = false; // so a call or another app taking over stands out
+
+    const metrics = createPlaybackMetrics({
+        player: 'bar',
+        send,
+        about: () => ({ song_id: state.song.id, show_id: showId, song_seconds: state.duration }),
+    });
 
     const index = () => state.queue.findIndex((s) => s.id === state.song?.id);
     const nextSong = computed(() => (state.song ? state.queue[index() + 1] ?? null : null));
@@ -55,13 +65,24 @@ export function createSetPlayer({ createAudio = () => new Audio(), mediaSession 
         if (audio) return audio;
         audio = createAudio();
         audio.preload = 'auto';
-        audio.addEventListener('timeupdate', () => { if (state.song) state.time = audio.currentTime; });
+        audio.addEventListener('timeupdate', () => {
+            if (!state.song) return;
+            state.time = audio.currentTime;
+            metrics.time(audio.currentTime);
+        });
         audio.addEventListener('durationchange', () => {
             if (Number.isFinite(audio.duration) && audio.duration > 0) state.duration = audio.duration;
         });
         audio.addEventListener('play', () => { state.playing = true; });
-        audio.addEventListener('pause', () => { state.playing = false; });
-        audio.addEventListener('playing', () => { retried = false; state.failed = false; });
+        audio.addEventListener('pause', () => {
+            state.playing = false;
+            // Browsers also pause at the end, and a new song may have started since.
+            if (audio.paused && !audio.ended) metrics.paused(pausedByUs);
+            pausedByUs = false;
+        });
+        audio.addEventListener('playing', () => { retried = false; state.failed = false; metrics.playing(); });
+        audio.addEventListener('waiting', () => metrics.waiting(audio.seeking));
+        audio.addEventListener('seeking', metrics.seeking);
         audio.addEventListener('ended', onEnded);
         audio.addEventListener('error', onError);
         return audio;
@@ -69,15 +90,26 @@ export function createSetPlayer({ createAudio = () => new Audio(), mediaSession 
 
     const start = () => {
         // Rejected when the browser wants a tap first, or a newer load replaced this one.
-        element().play()?.catch?.(() => { if (element().paused) state.playing = false; });
+        element().play()?.catch?.((e) => {
+            if (element().paused) state.playing = false;
+            if (e?.name === 'NotAllowedError') metrics.end('blocked');
+        });
     };
 
-    const load = (song, { at = 0, play = true } = {}) => {
+    // Pressing play on the song that's already there.
+    const resume = () => {
+        metrics.resume(state.time === 0);
+        start();
+    };
+
+    /** `trigger` says why a new play begins; none for another try at the same one. */
+    const load = (song, { at = 0, play = true, trigger = 'tap' } = {}) => {
         const el = element();
         state.song = song;
         state.time = at;
         state.duration = song.duration ?? 0;
         state.failed = false;
+        if (trigger) metrics.begin(trigger);
         el.src = song.url;
         if (at) el.currentTime = at;
         if (play) start();
@@ -85,7 +117,8 @@ export function createSetPlayer({ createAudio = () => new Audio(), mediaSession 
     };
 
     const onEnded = () => {
-        if (nextSong.value) return load(nextSong.value);
+        metrics.end('finished');
+        if (nextSong.value) return load(nextSong.value, { trigger: 'auto' });
         // End of the set: stay on the last song, ready to go again.
         state.playing = false;
         seek(0);
@@ -99,9 +132,11 @@ export function createSetPlayer({ createAudio = () => new Audio(), mediaSession 
         const wasPlaying = state.playing;
         if (!retried) {
             retried = true;
+            metrics.retry(audio.error);
             const current = state.queue.find((s) => s.id === state.song.id) ?? state.song;
-            return load(current, { at: state.time, play: wasPlaying });
+            return load(current, { at: state.time, play: wasPlaying, trigger: null });
         }
+        metrics.fail(audio.error);
         state.playing = false;
         state.failed = true;
     };
@@ -110,7 +145,7 @@ export function createSetPlayer({ createAudio = () => new Audio(), mediaSession 
         if (!mediaSession || typeof MediaMetadata === 'undefined') return;
         mediaSession.metadata = new MediaMetadata({ title: state.song.name, artist: state.artist });
         const on = (action, fn) => { try { mediaSession.setActionHandler(action, fn); } catch { /* not every browser has every action */ } };
-        on('play', start);
+        on('play', resume);
         on('pause', pause);
         on('previoustrack', previous);
         on('nexttrack', nextSong.value ? next : null);
@@ -118,10 +153,11 @@ export function createSetPlayer({ createAudio = () => new Audio(), mediaSession 
     };
 
     /** Play a set from the given song, or from its first one. */
-    const play = ({ source, artist = '', songs }, id = null) => {
+    const play = ({ source, artist = '', songs, event = null }, id = null) => {
         const song = id == null ? songs[0] : songs.find((s) => s.id === id);
         if (!song) return;
         retried = false;
+        showId = event;
         Object.assign(state, { source, artist, queue: songs });
         load(song);
     };
@@ -133,7 +169,11 @@ export function createSetPlayer({ createAudio = () => new Audio(), mediaSession 
         state.song = songs.find((s) => s.id === state.song.id) ?? state.song;
     };
 
-    const pause = () => audio?.pause();
+    const pause = () => {
+        if (!audio || audio.paused) return;
+        pausedByUs = true;
+        audio.pause();
+    };
 
     const toggle = () => {
         if (!state.song) return;
@@ -142,7 +182,7 @@ export function createSetPlayer({ createAudio = () => new Audio(), mediaSession 
             retried = false;
             return load(state.song, { at: state.time });
         }
-        start();
+        resume();
     };
 
     const next = () => { if (nextSong.value) { retried = false; load(nextSong.value); } };
@@ -162,6 +202,7 @@ export function createSetPlayer({ createAudio = () => new Audio(), mediaSession 
 
     const stop = () => {
         if (!state.song) return;
+        metrics.leave();
         Object.assign(state, { source: null, artist: '', queue: [], song: null, playing: false, time: 0, duration: 0, failed: false });
         audio?.pause();
         audio?.removeAttribute('src');

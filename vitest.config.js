@@ -15,6 +15,8 @@ export default defineConfig({
     test: {
         environment: 'happy-dom',
         globals: true,
+        // A key in a developer's .env must not send playback reports from a test run.
+        env: { VITE_POSTHOG_KEY: '' },
         include: ['tests/js/**/*.{test,spec}.{js,mjs,ts}'],
         // Stub Laravel/Ziggy's global `route()` helper so files that import it
         // (Inertia pages, composables) don't blow up under Node.

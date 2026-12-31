@@ -72,7 +72,7 @@ const { tracks, move } = useSetOrder({
 
 const { songs, playingId, playAll, tap } = useSetPlayback(
     `event-${props.event.id}`,
-    () => ({ artist: props.event.band, tracks: tracks.value }),
+    () => ({ event: props.event.id, artist: props.event.band, tracks: tracks.value }),
 );
 
 const editingOrder = ref(false);

@@ -28,6 +28,7 @@ class TrackPresenter
     {
         return [
             'id' => $track->id,
+            'event_id' => $track->event_id,
             'name' => $track->original_name,
             'size' => $track->size,
             'mime' => $track->mime,
