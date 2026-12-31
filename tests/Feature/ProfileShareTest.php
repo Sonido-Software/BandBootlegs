@@ -102,8 +102,7 @@ class ProfileShareTest extends TestCase
         $this->get("/u/{$user->currentBand()->share_token}/events/{$event->id}")
             ->assertOk()
             ->assertInertia(fn ($page) => $page
-                ->component('Events/Show')
-                ->where('canEdit', false)
+                ->component('Events/Shared')
                 ->has('event.tracks', 1)
                 // The per-event token is never leaked through the profile view.
                 ->where('event.share_url', null)

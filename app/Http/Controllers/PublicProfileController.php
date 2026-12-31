@@ -11,6 +11,7 @@ use App\Services\MediaStorage;
 use App\Services\TrackStorage;
 use App\Support\EventLinkContext;
 use App\Support\EventPresenter;
+use App\Support\SetPresenter;
 use App\Support\TrackPresenter;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -29,6 +30,7 @@ class PublicProfileController extends Controller
         private MediaStorage $media,
         private EventPresenter $presenter,
         private TrackPresenter $trackPresenter,
+        private SetPresenter $setPresenter,
     ) {}
 
     public function show(Band $band): Response
@@ -60,13 +62,10 @@ class PublicProfileController extends Controller
     {
         abort_unless($event->band_id === $band->id, 404);
 
-        $event->load(['tracks' => fn ($q) => $q->forCards()->latest(), 'media' => fn ($q) => $q->latest()]);
+        $event->load(['tracks' => fn ($q) => $q->forCards(), 'media' => fn ($q) => $q->latest()]);
 
-        return Inertia::render('Events/Show', [
-            'canEdit' => false,
+        return Inertia::render('Events/Shared', [
             'breadcrumbs' => [$this->profileCrumb($band)],
-            'types' => Event::TYPES,
-            'assignableTracks' => [],
             'event' => $this->presenter->event($event, EventLinkContext::profileShare($band->share_token, $event)),
         ]);
     }
@@ -82,6 +81,11 @@ class PublicProfileController extends Controller
 
         return Inertia::render('Tracks/Show', [
             'canEdit' => false,
+            'set' => $this->setPresenter->around(
+                $track,
+                fn (Track $t) => route('profile.shared.track-show', [$band->share_token, $event->id, $t->id]),
+                shared: true,
+            ),
             'breadcrumbs' => [
                 $this->profileCrumb($band),
                 ['label' => $event->name, 'href' => route('profile.shared.event', [$band->share_token, $event->id])],
@@ -94,6 +98,13 @@ class PublicProfileController extends Controller
                 shared: true,
             ),
         ]);
+    }
+
+    public function streamMix(Band $band, Event $event, Track $track): SymfonyResponse
+    {
+        abort_unless($event->band_id === $band->id && $track->event_id === $event->id, 404);
+
+        return $this->tracks->mixStreamResponse($track);
     }
 
     public function streamChannel(Band $band, Event $event, Track $track, int $channel): SymfonyResponse

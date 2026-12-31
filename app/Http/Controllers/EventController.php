@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Http\Requests\ReorderTracksRequest;
 use App\Http\Requests\StoreEventInviteRequest;
 use App\Http\Requests\StoreEventRequest;
 use App\Http\Requests\UpdateEventRequest;
@@ -14,11 +15,13 @@ use App\Services\MediaStorage;
 use App\Services\TrackStorage;
 use App\Support\EventLinkContext;
 use App\Support\EventPresenter;
+use App\Support\SetPresenter;
 use App\Support\TrackPresenter;
 use Illuminate\Foundation\Auth\Access\AuthorizesRequests;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -33,6 +36,7 @@ class EventController extends Controller
         private MediaStorage $media,
         private EventPresenter $presenter,
         private TrackPresenter $trackPresenter,
+        private SetPresenter $setPresenter,
     ) {}
 
     public function index(Request $request): Response
@@ -76,13 +80,12 @@ class EventController extends Controller
         $this->enterBand($request, $event->band_id);
 
         $event->load([
-            'tracks' => fn ($q) => $q->forCards()->latest(),
+            'tracks' => fn ($q) => $q->forCards(),
             'media' => fn ($q) => $q->latest(),
             'invites' => fn ($q) => $q->whereNull('revoked_at')->latest(),
         ]);
 
         return Inertia::render('Events/Show', [
-            'canEdit' => true,
             'breadcrumbs' => [['label' => 'Events', 'href' => route('events.index')]],
             'types' => Event::TYPES,
             'assignableTracks' => $event->band
@@ -97,12 +100,9 @@ class EventController extends Controller
 
     public function showShared(Event $event): Response
     {
-        $event->load(['tracks' => fn ($q) => $q->forCards()->latest(), 'media' => fn ($q) => $q->latest()]);
+        $event->load(['tracks' => fn ($q) => $q->forCards(), 'media' => fn ($q) => $q->latest()]);
 
-        return Inertia::render('Events/Show', [
-            'canEdit' => false,
-            'types' => Event::TYPES,
-            'assignableTracks' => [],
+        return Inertia::render('Events/Shared', [
             'event' => $this->presenter->event($event, EventLinkContext::eventShare($event)),
         ]);
     }
@@ -155,12 +155,32 @@ class EventController extends Controller
             'track_ids.*' => ['integer'],
         ]);
 
+        // One by one, so each lands at the end of the set in the order given.
         $event->band
             ->tracks()
             ->whereIn('id', $validated['track_ids'])
-            ->update(['event_id' => $event->id]);
+            ->get()
+            ->sortBy(fn (Track $t) => array_search($t->id, $validated['track_ids']))
+            ->each(fn (Track $t) => $t->update(['event_id' => $event->id]));
 
         return back();
+    }
+
+    /**
+     * Put the set in the given order. Songs the client didn't know about (a
+     * bandmate's upload since the page loaded) stay behind the ones it did.
+     */
+    public function reorderTracks(ReorderTracksRequest $request, Event $event): SymfonyResponse
+    {
+        DB::transaction(function () use ($request, $event) {
+            $ids = collect($request->validated('track_ids'))->map(fn ($id) => (int) $id);
+
+            $ids->concat($event->tracks()->pluck('id')->diff($ids))
+                ->values()
+                ->each(fn (int $id, int $i) => Track::whereKey($id)->update(['position' => $i + 1]));
+        });
+
+        return response()->noContent();
     }
 
     public function detachTrack(Request $request, Event $event, Track $track): RedirectResponse
@@ -208,6 +228,11 @@ class EventController extends Controller
 
         return Inertia::render('Tracks/Show', [
             'canEdit' => false,
+            'set' => $this->setPresenter->around(
+                $track,
+                fn (Track $t) => route('events.shared.track-show', [$event->share_token, $t->id]),
+                shared: true,
+            ),
             'breadcrumbs' => [['label' => $event->name, 'href' => route('events.shared', $event->share_token)]],
             'templates' => [],
             'track' => $this->trackPresenter->show(
@@ -217,6 +242,13 @@ class EventController extends Controller
                 shared: true,
             ),
         ]);
+    }
+
+    public function streamSharedMix(Event $event, Track $track): SymfonyResponse
+    {
+        abort_unless($track->event_id === $event->id, 404);
+
+        return $this->tracks->mixStreamResponse($track);
     }
 
     public function streamSharedChannel(Event $event, Track $track, int $channel): SymfonyResponse

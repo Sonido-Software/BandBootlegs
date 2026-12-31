@@ -233,6 +233,9 @@ const onCreate = (kind) => {
 <style scoped>
 .app-shell {
     min-height: 100vh;
+    min-height: 100dvh;
+    box-sizing: border-box;
+    padding-bottom: var(--player-height, 0px);
     display: flex;
     flex-direction: column;
 }
@@ -339,10 +342,12 @@ const onCreate = (kind) => {
     bottom: 0;
     z-index: 900;
     grid-template-columns: repeat(5, 1fr);
-    align-items: end;
+    align-items: center;
+    box-sizing: border-box;
+    height: var(--tabbar-height);
     background: var(--p-content-background);
     border-top: 1px solid var(--p-content-border-color);
-    padding: 0.35rem 0.25rem calc(0.35rem + env(safe-area-inset-bottom, 0px));
+    padding: 0 0.25rem env(safe-area-inset-bottom, 0px);
 }
 .tab {
     display: flex;
@@ -353,7 +358,7 @@ const onCreate = (kind) => {
     border: 0;
     padding: 0.2rem 0;
     font: inherit;
-    font-size: 0.68rem;
+    font-size: 12px;
     font-weight: 600;
     color: var(--p-text-muted-color);
     text-decoration: none;
@@ -362,15 +367,13 @@ const onCreate = (kind) => {
 .tab i { font-size: 1.15rem; }
 .tab.on { color: var(--p-primary-color); }
 .plus {
-    width: 2.75rem;
-    height: 2.75rem;
-    margin-top: -1rem;
+    width: 48px;
+    height: 48px;
     border-radius: 50%;
     display: grid;
     place-items: center;
     background: var(--p-primary-color);
     color: var(--p-primary-contrast-color);
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
 }
 
 @media (max-width: 640px) {
@@ -380,7 +383,7 @@ const onCreate = (kind) => {
     .topbar-inner { padding: 0.5rem 1rem; gap: 0.75rem; min-height: 3rem; }
     .brand-logo { height: 1.75rem; }
     .page-header { padding: 1rem 0; }
-    .page-main { padding: 1.25rem 0 calc(5rem + env(safe-area-inset-bottom, 0px)); }
+    .page-main { padding: 1.25rem 0 calc(1.25rem + var(--tabbar-height)); }
     .immersive .page-main { padding-bottom: 1.25rem; }
     .container { padding: 0 1rem; }
 }

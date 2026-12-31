@@ -29,6 +29,7 @@ Route::get('/share/{track:share_token}/channels/{channel}/peaks', [TrackControll
 // individual items don't each need a share link.
 Route::get('/events/share/{event:share_token}', [EventController::class, 'showShared'])->name('events.shared');
 Route::get('/events/share/{event:share_token}/tracks/{track}', [EventController::class, 'showSharedTrack'])->name('events.shared.track-show');
+Route::get('/events/share/{event:share_token}/tracks/{track}/mix', [EventController::class, 'streamSharedMix'])->name('events.shared.track-mix');
 Route::get('/events/share/{event:share_token}/tracks/{track}/channels/{channel}/stream', [EventController::class, 'streamSharedChannel'])->name('events.shared.channels.stream');
 Route::get('/events/share/{event:share_token}/tracks/{track}/channels/{channel}/peaks', [EventController::class, 'peaksSharedChannel'])->name('events.shared.channels.peaks');
 Route::get('/events/share/{event:share_token}/media/{media}/stream', [EventController::class, 'streamSharedMedia'])->name('events.shared.media-stream');
@@ -54,6 +55,7 @@ Route::post('/events/share/{event:share_token}/media', [EventShareUploadControll
 Route::get('/u/{band:share_token}', [PublicProfileController::class, 'show'])->name('profile.shared');
 Route::get('/u/{band:share_token}/events/{event}', [PublicProfileController::class, 'showEvent'])->name('profile.shared.event');
 Route::get('/u/{band:share_token}/events/{event}/tracks/{track}', [PublicProfileController::class, 'showTrack'])->name('profile.shared.track-show');
+Route::get('/u/{band:share_token}/events/{event}/tracks/{track}/mix', [PublicProfileController::class, 'streamMix'])->name('profile.shared.track-mix');
 Route::get('/u/{band:share_token}/events/{event}/tracks/{track}/channels/{channel}/stream', [PublicProfileController::class, 'streamChannel'])->name('profile.shared.channels.stream');
 Route::get('/u/{band:share_token}/events/{event}/tracks/{track}/channels/{channel}/peaks', [PublicProfileController::class, 'peaksChannel'])->name('profile.shared.channels.peaks');
 Route::get('/u/{band:share_token}/events/{event}/media/{media}/stream', [PublicProfileController::class, 'streamMedia'])->name('profile.shared.media-stream');
@@ -134,6 +136,7 @@ Route::middleware('auth')->group(function () {
 Route::middleware('auth')->group(function () {
     Route::get('/tracks', [TrackController::class, 'index'])->name('tracks.index');
     Route::get('/tracks/{track}', [TrackController::class, 'show'])->name('tracks.show');
+    Route::get('/tracks/{track}/mix', [TrackController::class, 'streamMix'])->name('tracks.mix');
     Route::get('/tracks/{track}/channels/{channel}/stream', [TrackController::class, 'streamChannel'])->name('tracks.channels.stream');
     Route::get('/tracks/{track}/channels/{channel}/peaks', [TrackController::class, 'peaksChannel'])->name('tracks.channels.peaks');
     Route::patch('/tracks/{track}', [TrackController::class, 'update'])->name('tracks.update');
@@ -164,6 +167,7 @@ Route::middleware('auth')->group(function () {
     Route::post('/events/{event}/share', [EventController::class, 'share'])->name('events.share');
     Route::delete('/events/{event}/share', [EventController::class, 'unshare'])->name('events.unshare');
     Route::post('/events/{event}/tracks', [EventController::class, 'attachTracks'])->name('events.tracks.attach');
+    Route::patch('/events/{event}/tracks/order', [EventController::class, 'reorderTracks'])->name('events.tracks.order');
     Route::delete('/events/{event}/tracks/{track}', [EventController::class, 'detachTrack'])->name('events.tracks.detach');
 
     // Contribution links the owner mints and revokes. {eventInvite} (not the

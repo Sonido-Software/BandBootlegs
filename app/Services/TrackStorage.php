@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Band;
+use App\Models\Track;
 use App\Models\TrackChannel;
 use App\Services\Concerns\InteractsWithS3;
 use Illuminate\Filesystem\AwsS3V3Adapter;
@@ -140,6 +141,33 @@ class TrackStorage
         return response()->file($disk->path($channel->s3_key), [
             'Content-Type' => 'audio/webm',
         ]);
+    }
+
+    /**
+     * A fresh key for the track's stereo version, beside its channels. New for
+     * every render, so one in use is never overwritten.
+     */
+    public function mixKeyFor(TrackChannel $channel): string
+    {
+        return dirname($channel->s3_key).'/mix-'.Str::ulid().'.m4a';
+    }
+
+    /** The track's stereo version: redirected on S3, range-aware file on local. */
+    public function mixStreamResponse(Track $track): SymfonyResponse
+    {
+        abort_if($track->mix_key === null, 404);
+
+        if ($this->isS3()) {
+            /** @var AwsS3V3Adapter $disk */
+            $disk = $this->disk();
+
+            return redirect()->away($disk->temporaryUrl($track->mix_key, now()->addMinutes(30)));
+        }
+
+        $disk = $this->disk();
+        abort_unless($disk->exists($track->mix_key), 404);
+
+        return response()->file($disk->path($track->mix_key), ['Content-Type' => 'audio/mp4']);
     }
 
     public function channelPeaksResponse(TrackChannel $channel): SymfonyResponse

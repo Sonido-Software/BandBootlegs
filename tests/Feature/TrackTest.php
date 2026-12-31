@@ -8,6 +8,7 @@ use App\Models\TrackChannel;
 use App\Models\User;
 use Illuminate\Filesystem\AwsS3V3Adapter;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
 use Mockery;
 use Tests\TestCase;
@@ -15,6 +16,14 @@ use Tests\TestCase;
 class TrackTest extends TestCase
 {
     use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        // Saving a mix or a track queues its stereo version (see RenderMixTest).
+        Queue::fake();
+    }
 
     public function test_index_redirects_guests_to_login(): void
     {
