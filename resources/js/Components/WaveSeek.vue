@@ -1,5 +1,6 @@
 <script setup>
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { barsPath } from '@/lib/waveform';
 
 // A drawn waveform you can seek in. A native slider lies over it, invisible, so
 // touch, mouse and keyboard all work and screen readers get a real control.
@@ -22,11 +23,7 @@ const path = computed(() => {
     const source = props.peaks.length ? props.peaks : Array(120).fill(6);
     const per = Math.max(1, Math.ceil(source.length / Math.max(1, width.value / 4)));
     const peaks = Array.from({ length: Math.ceil(source.length / per) }, (_, i) => Math.max(...source.slice(i * per, (i + 1) * per)));
-    const step = 1000 / peaks.length;
-    return peaks.map((p, i) => {
-        const half = Math.max(3, p / 2);
-        return `M${((i + 0.5) * step).toFixed(1)} ${50 - half}V${50 + half}`;
-    }).join('');
+    return barsPath(peaks);
 });
 
 // While dragging, the played part follows the finger; the song jumps on release.
@@ -50,6 +47,7 @@ const commit = (event) => {
         </svg>
         <input
             type="range"
+            data-seek
             min="0"
             :max="duration || 1"
             step="1"

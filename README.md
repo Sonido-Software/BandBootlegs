@@ -2,7 +2,7 @@
 
 Band Bootlegs is a Laravel + Inertia + Vue app for uploading, browsing, and sharing
 audio. Multitrack `.wav` files stream with a per-channel waveform mixer
-(wavesurfer.js + Web Audio), and **events** group tracks and collect the photos
+(Web Audio), and **events** group tracks and collect the photos
 and videos from a show, rehearsal, or studio session. Tracks, events, and
 individual media can each be shared through an unguessable public link.
 
@@ -10,7 +10,7 @@ individual media can each be shared through an unguessable public link.
 
 - **Backend:** Laravel 13 (PHP 8.4), PostgreSQL, database queue
 - **Frontend:** Inertia 2 + Vue 3, PrimeVue 4 (Aura theme), Vite
-- **Audio/media:** wavesurfer.js + Web Audio mixer, Uppy uploads
+- **Audio/media:** Web Audio mixer, wavesurfer.js in the split dialogs, Uppy uploads
 - **Storage:** Cloudflare R2 (S3-compatible); large files upload direct to the
   bucket via S3 multipart
 - **Local dev:** [ddev](https://ddev.com)

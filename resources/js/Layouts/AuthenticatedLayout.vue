@@ -18,7 +18,7 @@ const props = defineProps({
     breadcrumbs: { type: Array, default: () => [] },
     // Which primary section to highlight; derived from the route when omitted.
     section: { type: String, default: null },
-    // Hides the phone tab bar on screens that need the full height (the mixer).
+    // On a phone, gives the page the whole screen (the mixer).
     immersive: { type: Boolean, default: false },
 });
 
@@ -387,7 +387,9 @@ const onCreate = (kind) => {
     .brand-logo { height: 1.75rem; }
     .page-header { padding: 1rem 0; }
     .page-main { padding: 1.25rem 0 calc(1.25rem + var(--tabbar-height)); }
-    .immersive .page-main { padding-bottom: 1.25rem; }
+    /* The mixer brings its own top bar and fills the screen. */
+    .immersive .topbar { display: none; }
+    .immersive .page-main, .immersive .page-main .container { flex: 1; display: flex; flex-direction: column; box-sizing: border-box; width: 100%; padding: 0; }
     .container { padding: 0 1rem; }
 }
 :global(.new-sheet.p-drawer-bottom) { height: auto !important; border-radius: 16px 16px 0 0; padding-bottom: env(safe-area-inset-bottom, 0px); }
