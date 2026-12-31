@@ -27,6 +27,7 @@ const props = defineProps({
     kind: { type: String, required: true }, // 'video' | 'image'
     items: { type: Array, required: true },
     unfiled: { type: Boolean, default: false },
+    unfiledCount: { type: Number, default: 0 },
     // Videos only: the server pages and sorts the table.
     sort: { type: String, default: null },
     dir: { type: String, default: 'desc' },
@@ -156,17 +157,11 @@ onUnmounted(() => window.removeEventListener('keydown', onLightboxKey));
     <ConfirmDialog />
     <TransferToBandDialog v-model:target="transferTarget" />
     <AuthenticatedLayout>
-        <template #header>
-            <div class="header-row">
-                <h2 class="page-title">Library</h2>
-                <!-- The real input sits over the button so a phone tap opens the picker directly. -->
-                <div class="picker">
-                    <Button icon="pi pi-upload" label="Upload photos & videos" tabindex="-1" aria-hidden="true" />
-                    <input class="picker-input" type="file" accept="image/*,video/*" multiple aria-label="Upload photos and videos" @change="onSelected" />
-                </div>
-            </div>
-            <LibraryTabs :current="isVideo ? 'videos' : 'photos'" :unfiled="unfiled" class="library-tabs" />
-        </template>
+        <LibraryTabs :current="isVideo ? 'videos' : 'photos'" :unfiled="unfiled" :unfiled-count="unfiledCount">
+            <template #actions>
+                <label class="btn btn-primary"><i class="pi pi-upload" aria-hidden="true" />Upload photos and videos<input type="file" accept="image/*,video/*" multiple aria-label="Upload photos and videos" @change="onSelected" /></label>
+            </template>
+        </LibraryTabs>
 
         <div class="stack">
             <Card v-if="uploads.length">
@@ -247,7 +242,7 @@ onUnmounted(() => window.removeEventListener('keydown', onLightboxKey));
                         <Column header="" style="width: 13.5rem; text-align: right" bodyClass="actions-cell">
                             <template #body="{ data }">
                                 <AddToCollectionMenu type="media" :ids="[data.id]" text rounded severity="secondary" />
-                                <a :href="data.download_url" :download="data.name" class="dl-link" aria-label="Download">
+                                <a :href="data.download_url" :download="data.name" class="dl-link row-download" aria-label="Download">
                                     <Button icon="pi pi-download" severity="secondary" text rounded tabindex="-1" />
                                 </a>
                                 <Button v-if="canTransfer" class="row-transfer" icon="pi pi-arrow-right-arrow-left" severity="secondary" text rounded aria-label="Move to another band" title="Move to another band" @click="openTransfer('media', data)" />
@@ -296,12 +291,6 @@ onUnmounted(() => window.removeEventListener('keydown', onLightboxKey));
 </template>
 
 <style scoped>
-.header-row { display: flex; align-items: center; justify-content: space-between; gap: 1rem; flex-wrap: wrap; }
-.page-title { font-size: 1.25rem; font-weight: 600; margin: 0; }
-.library-tabs { margin-top: 1rem; }
-.picker { position: relative; display: inline-flex; }
-.picker-input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; font-size: 0; }
-.picker:focus-within :deep(.p-button) { outline: 2px solid var(--p-primary-color); outline-offset: 2px; }
 .stack { display: flex; flex-direction: column; gap: 1.5rem; }
 .upload-row { display: flex; flex-direction: column; gap: 0.35rem; margin-bottom: 0.75rem; }
 .upload-name { display: flex; align-items: center; gap: 0.5rem; font-size: 0.875rem; }
@@ -337,8 +326,9 @@ onUnmounted(() => window.removeEventListener('keydown', onLightboxKey));
     :deep(.lg-only) { display: none; }
     .row-meta.sm-only { display: flex; }
     :deep(.actions-cell) { width: auto !important; white-space: nowrap; }
-    /* Narrow rows: the lightbox toolbar has this one too. */
-    .row-transfer { display: none; }
+    /* Narrow rows: the lightbox toolbar has these too. */
+    .row-transfer, .dl-link.row-download { display: none; }
+    .stack { padding-top: 1rem; }
     .photo-grid { grid-template-columns: repeat(3, 1fr); gap: 0.35rem; }
     /* No hover on touch: download, collect and delete live in the lightbox toolbar. */
     .tile-actions, .tile-event { display: none; }

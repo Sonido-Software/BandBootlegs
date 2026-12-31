@@ -101,7 +101,6 @@ class EventTest extends TestCase
             ->assertOk()
             ->assertInertia(fn ($page) => $page
                 ->component('Events/Show')
-                ->where('canEdit', true)
                 ->has('event.tracks', 1)
                 ->has('event.media', 1)
                 ->where('event.media.0.kind', 'image')
@@ -201,8 +200,8 @@ class EventTest extends TestCase
         $this->get("/events/share/{$event->share_token}")
             ->assertOk()
             ->assertInertia(fn ($page) => $page
-                ->component('Events/Show')
-                ->where('canEdit', false)
+                ->component('Events/Shared')
+                ->missing('canEdit')
             );
     }
 

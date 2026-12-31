@@ -5,10 +5,13 @@ namespace App\Http\Controllers;
 use App\Http\Requests\ApplyLabelsToEventRequest;
 use App\Http\Requests\ApplyMixToEventRequest;
 use App\Http\Requests\StoreTrackRequest;
+use App\Http\Requests\TrackGroupRequest;
 use App\Http\Requests\UpdateTrackRequest;
+use App\Jobs\RenderMix;
 use App\Models\Track;
 use App\Models\TrackChannel;
 use App\Services\TrackStorage;
+use App\Support\SetPresenter;
 use App\Support\TrackPresenter;
 use App\Support\UploadKey;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -29,6 +32,7 @@ class TrackController extends Controller
     public function __construct(
         private TrackStorage $storage,
         private TrackPresenter $presenter,
+        private SetPresenter $setPresenter,
     ) {}
 
     public function index(Request $request): Response
@@ -63,6 +67,7 @@ class TrackController extends Controller
         return Inertia::render('Tracks/Index', [
             'tracks' => $tracks,
             'unfiled' => $unfiled,
+            'unfiledCount' => $band->tracks()->whereNull('event_id')->count(),
             'events' => $band
                 ->events()
                 ->latest()
@@ -79,6 +84,7 @@ class TrackController extends Controller
 
         return Inertia::render('Tracks/Show', [
             'canEdit' => true,
+            'set' => $this->setPresenter->around($track, fn (Track $t) => route('tracks.show', $t->id)),
             // Parents follow the data, not how the user got here: a track in an
             // event sits under that event wherever it was opened from.
             'breadcrumbs' => $track->event
@@ -174,6 +180,11 @@ class TrackController extends Controller
 
         $track->update($changes);
 
+        // The show pages play a stereo version made from this mix.
+        if ($track->wasChanged('default_mix')) {
+            RenderMix::dispatch($track);
+        }
+
         return response()->json([
             'name' => $track->original_name,
             'channel_labels' => $track->channel_labels,
@@ -192,9 +203,15 @@ class TrackController extends Controller
 
         $mix = $this->normalizeMix($request->validated('default_mix'), (int) $track->channels_count);
 
+        $targets = $this->eventTracksMatching($request, $track)->get();
+        $targets->each(function (Track $target) use ($mix) {
+            $target->update(['default_mix' => $mix]);
+            RenderMix::dispatch($target);
+        });
+
         return response()->json([
             'default_mix' => $mix,
-            'updated' => $this->eventTracksMatching($request, $track)->update(['default_mix' => json_encode($mix)]),
+            'updated' => $targets->count(),
         ]);
     }
 
@@ -239,6 +256,14 @@ class TrackController extends Controller
     public function peaksSharedChannel(Track $track, int $channel): SymfonyResponse
     {
         return $this->storage->channelPeaksResponse($this->channelOr404($track, $channel));
+    }
+
+    /** The stereo version the show pages play. */
+    public function streamMix(Track $track): SymfonyResponse
+    {
+        $this->authorize('view', $track);
+
+        return $this->storage->mixStreamResponse($track);
     }
 
     private function channelOr404(Track $track, int $channelIndex): TrackChannel
@@ -458,7 +483,7 @@ class TrackController extends Controller
             abort_unless($this->storage->exists($c['peaks_key']), 422, 'A channel peaks file is missing in storage.');
         }
 
-        DB::transaction(function () use ($user, $band, $data, $channels) {
+        $track = DB::transaction(function () use ($user, $band, $data, $channels) {
             $track = $band->tracks()->create([
                 'user_id' => $user->id,
                 'event_id' => $data['event_id'] ?? null,
@@ -481,7 +506,11 @@ class TrackController extends Controller
                     'size' => $c['size'],
                 ]);
             }
+
+            return $track;
         });
+
+        RenderMix::dispatch($track);
 
         // Stay on whichever page the upload came from (track list or an event).
         return back();
@@ -490,7 +519,21 @@ class TrackController extends Controller
     public function destroy(Track $track): RedirectResponse
     {
         $this->authorize('delete', $track);
+        $this->deleteWithFiles($track);
 
+        return back();
+    }
+
+    /** Several songs ticked in the Library. */
+    public function destroyMany(TrackGroupRequest $request): RedirectResponse
+    {
+        $request->tracks()->each($this->deleteWithFiles(...));
+
+        return back();
+    }
+
+    private function deleteWithFiles(Track $track): void
+    {
         // Channel rows cascade on track delete; storage cleanup is
         // best-effort and survives a missing key.
         foreach ($track->storageKeys() as $key) {
@@ -498,7 +541,5 @@ class TrackController extends Controller
         }
 
         $track->delete();
-
-        return back();
     }
 }

@@ -153,30 +153,6 @@ class MediaStorage
     }
 
     /**
-     * Copy a stored object down to a local temp file and return its path. The
-     * caller owns the file and must unlink it. Used by the transcode job, which
-     * reads the whole original and wants a fast, seekable local source rather
-     * than a long-lived remote read held open for the entire encode.
-     */
-    public function downloadToTemp(string $key): string
-    {
-        $tmp = tempnam(sys_get_temp_dir(), 'waves_src_');
-
-        $source = $this->disk()->readStream($key);
-        if (! is_resource($source)) {
-            @unlink($tmp);
-            throw new \RuntimeException("Unable to read media object: {$key}");
-        }
-
-        $dest = fopen($tmp, 'wb');
-        stream_copy_to_stream($source, $dest);
-        fclose($source);
-        fclose($dest);
-
-        return $tmp;
-    }
-
-    /**
      * Stream a media object for inline display. S3 redirects to a short-lived
      * signed URL (R2 honours range requests for video scrubbing); local disks
      * use a range-aware file response.

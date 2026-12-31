@@ -19,6 +19,7 @@ class EventLinkContext
 {
     /**
      * @param  Closure(Track): string  $trackShow
+     * @param  Closure(Track): string  $trackMix
      * @param  Closure(Media): string  $mediaStream
      * @param  Closure(Media): string  $mediaThumb
      * @param  Closure(Media): string  $mediaDownload
@@ -27,6 +28,7 @@ class EventLinkContext
     public function __construct(
         public readonly bool $shared,
         public readonly Closure $trackShow,
+        public readonly Closure $trackMix,
         public readonly Closure $mediaStream,
         public readonly Closure $mediaThumb,
         public readonly Closure $mediaDownload,
@@ -41,6 +43,7 @@ class EventLinkContext
         return new self(
             shared: false,
             trackShow: fn (Track $t) => route('tracks.show', $t->id),
+            trackMix: fn (Track $t) => route('tracks.mix', $t->id),
             mediaStream: fn (Media $m) => route('media.stream', $m->id),
             mediaThumb: fn (Media $m) => route('media.thumb', $m->id),
             mediaDownload: fn (Media $m) => route('media.download', $m->id),
@@ -66,6 +69,7 @@ class EventLinkContext
         return new self(
             shared: true,
             trackShow: fn (Track $t2) => route('events.shared.track-show', [$t, $t2->id]),
+            trackMix: fn (Track $t2) => route('events.shared.track-mix', [$t, $t2->id]),
             mediaStream: fn (Media $m) => route('events.shared.media-stream', [$t, $m->id]),
             mediaThumb: fn (Media $m) => route('events.shared.media-thumb', [$t, $m->id]),
             mediaDownload: fn (Media $m) => route('events.shared.media-download', [$t, $m->id]),
@@ -94,6 +98,7 @@ class EventLinkContext
         return new self(
             shared: true,
             trackShow: fn (Track $t) => route('profile.shared.track-show', [$bandToken, $event->id, $t->id]),
+            trackMix: fn (Track $t) => route('profile.shared.track-mix', [$bandToken, $event->id, $t->id]),
             mediaStream: fn (Media $m) => route('profile.shared.media-stream', [$bandToken, $event->id, $m->id]),
             mediaThumb: fn (Media $m) => route('profile.shared.media-thumb', [$bandToken, $event->id, $m->id]),
             mediaDownload: fn (Media $m) => route('profile.shared.media-download', [$bandToken, $event->id, $m->id]),

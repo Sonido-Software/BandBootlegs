@@ -95,6 +95,30 @@ trait InteractsWithS3
         return $this->disk()->get($key);
     }
 
+    /**
+     * Copy a stored object down to a local temp file and return its path. The
+     * caller owns the file and must unlink it. Used by the ffmpeg jobs, which
+     * read the whole object and want a fast, seekable local source rather than
+     * a long-lived remote read held open for the entire encode.
+     */
+    public function downloadToTemp(string $key): string
+    {
+        $tmp = tempnam(sys_get_temp_dir(), 'waves_src_');
+
+        $source = $this->disk()->readStream($key);
+        if (! is_resource($source)) {
+            @unlink($tmp);
+            throw new \RuntimeException("Unable to read stored object: {$key}");
+        }
+
+        $dest = fopen($tmp, 'wb');
+        stream_copy_to_stream($source, $dest);
+        fclose($source);
+        fclose($dest);
+
+        return $tmp;
+    }
+
     public function delete(string $key): void
     {
         $this->disk()->delete($key);

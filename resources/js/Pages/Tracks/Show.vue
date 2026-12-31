@@ -1,21 +1,28 @@
 <script setup>
-import { ref, computed, watch, onMounted, onBeforeUnmount, nextTick } from 'vue';
-import { Head, router } from '@inertiajs/vue3';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { Head, Link, router } from '@inertiajs/vue3';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue';
 import PublicLayout from '@/Layouts/PublicLayout.vue';
+import Breadcrumbs from '@/Components/Breadcrumbs.vue';
+import MixerPhone from '@/Components/MixerPhone.vue';
+import MixerTable from '@/Components/MixerTable.vue';
+import PlayIcon from '@/Components/PlayIcon.vue';
+import RenameTrackDialog from '@/Components/RenameTrackDialog.vue';
 import Button from 'primevue/button';
-import Tag from 'primevue/tag';
-import Card from 'primevue/card';
 import Message from 'primevue/message';
-import Slider from 'primevue/slider';
 import Dialog from 'primevue/dialog';
 import InputText from 'primevue/inputtext';
 import Menu from 'primevue/menu';
-import WaveSurfer from 'wavesurfer.js';
-import { MultitrackPlayer, isMultitrackDecodeSupported } from '@/lib/multitrackPlayer.js';
+import Toast from 'primevue/toast';
+import { apiFetch } from '@/composables/useS3Upload';
+import { useMixer } from '@/composables/useMixer';
+import { formatDuration, plural } from '@/lib/format';
+import { setPlayer } from '@/lib/setPlayer';
 
 const props = defineProps({
     track: { type: Object, required: true },
+    // Its place in the event's set: { event, band, number, total, previous, next }.
+    set: { type: Object, default: null },
     templates: { type: Array, default: () => [] },
     mixSources: { type: Array, default: () => [] },
     // { name, matching, skipped } when the track belongs to an event.
@@ -24,403 +31,49 @@ const props = defineProps({
     breadcrumbs: { type: Array, default: () => [] },
 });
 
-// Owners get the app chrome; public share links render under a guest layout.
+// Members get the app chrome; public share links render under a guest layout.
 const Layout = props.canEdit ? AuthenticatedLayout : PublicLayout;
+const layoutProps = props.canEdit
+    // A track in an event lives under Events; a loose one under Library.
+    ? { breadcrumbs: props.breadcrumbs, immersive: true, section: props.breadcrumbs.length > 1 ? 'events' : 'library' }
+    : { bare: true };
+const up = computed(() => props.breadcrumbs.at(-1) ?? null);
 
-const waveformEl = ref(null);
-const isPlaying = ref(false);
-const isReady = ref(false);
-const audioReady = ref(false); // <audio> element has buffered enough to play
-const currentTime = ref(0);
-const loadError = ref(null);
-
-// Floating mini-transport shows when the main controls scroll out of view.
-const controlsEl = ref(null);
-const showMiniTransport = ref(false);
-
-// Phones get a row-per-channel horizontal fader layout instead of the
-// hardware-mixer column-of-vertical-faders that doesn't fit a narrow viewport.
-const isNarrow = ref(false);
-let narrowMq = null;
+// Phones get every channel as a tile, and the controls of the one tapped.
+const narrowMq = window.matchMedia('(max-width: 640px)');
+const isNarrow = ref(narrowMq.matches);
 const onNarrowChange = (e) => { isNarrow.value = e.matches; };
 
-// Compact-by-default waveform; the user can expand it for fine work. Per-channel
-// height switches between the two presets and we push the new value into
-// wavesurfer live so the change doesn't require a reload.
-const waveformExpanded = ref(false);
-const waveformHeight = (channels, expanded) => {
-    if (expanded) {
-        // Big preset: tall single waveform for mono/stereo, multi-channel split
-        // capped around ~440px total with a 22px per-channel floor.
-        return channels > 1
-            ? Math.max(22, Math.min(64, Math.floor(440 / channels)))
-            : 140;
-    }
-    // Compact preset: roughly the height of two normal channel strips total.
-    return channels > 1
-        ? Math.max(10, Math.min(22, Math.floor(88 / channels)))
-        : 56;
-};
+const mixer = useMixer(() => props.track);
+const {
+    labels, audioReady, loadError, mixerUnavailable, isPlaying, currentTime, duration, togglePlay, seek,
+    automixApplied, automixAvailable, runAutomix, resetAutomix, currentMix,
+} = mixer;
 
-// Peak meter levels per channel (0–1, smoothed for fall-off).
-const meterLevels = ref([]);
-let analysers = [];
-let meterRafId = null;
+// One thing plays at a time: this mixer or the set player's bar.
+watch(isPlaying, (playing) => { if (playing) setPlayer.stop(); });
+watch(() => setPlayer.state.playing, (playing) => { if (playing) mixer.pause(); });
+
+const place = computed(() => (props.set ? `song ${props.set.number} of ${props.set.total}` : ''));
+const formatBytes = (n) => (n >= 1024 ** 3 ? `${(n / 1024 ** 3).toFixed(1)} GB` : `${Math.max(1, Math.round(n / 1024 ** 2))} MB`);
+const facts = computed(() => [
+    // The shared page has the song's place in its heading.
+    props.set && props.canEdit && place.value.replace('song', 'Song'),
+    props.track.channels_count && plural(props.track.channels_count, 'channel'),
+    props.track.size && formatBytes(props.track.size),
+].filter(Boolean).join(' · '));
 
 // Local source of truth for the (editable) track name so the heading and the
 // document title update immediately on rename, without a full Inertia reload.
 const trackName = ref(props.track.name);
-
-// Per-channel mixer state. `levels` is 0–100 (%), `pans` is -100 (L) to 100 (R),
-// `muted` toggles each channel, `soloed` solos channels (when any channel is
-// soloed, non-soloed channels are silenced), `labels` are user-supplied names.
-const levels = ref([]);
-const pans = ref([]);
-const muted = ref([]);
-const soloed = ref([]);
-// Per-channel preamp trim in dB (0, 5, 10, 15, 20). Click cycles in 5 dB steps;
-// applied before the fader so a quiet recording can be lifted into a range
-// where 0–100% of the fader actually does something useful.
-const boosts = ref([]);
-const BOOST_STEPS = [0, 5, 10, 15, 20];
-const BOOST_MAX = 20;
-const labels = ref([]);
-const mixerUnavailable = ref(false);
-
-// Convert dB to a linear gain multiplier: 0 dB -> 1, +6 dB -> ~2, +20 dB -> 10.
-const dbToLinear = (db) => Math.pow(10, (db || 0) / 20);
 
 // Saved channel-name templates the user can apply to this (or any) track.
 const templateList = ref([...props.templates]);
 const showSaveDialog = ref(false);
 const newTemplateName = ref('');
 
-let ws = null;
-let audioCtx = null;
-// Normal path: MultitrackPlayer decodes every channel itself and schedules
-// them on one audio clock, so channels are sample-aligned (see
-// lib/multitrackPlayer.js). wavesurfer drives it as if it were a media element.
-let player = null;
-// Fallback where WebCodecs can't decode Opus: one <audio> per channel, each
-// feeding its own Web Audio lane. Element 0 is the playhead: wavesurfer drives
-// it directly, and its play/pause/seek events broadcast to the other N-1
-// elements, with a drift watchdog nudging stragglers back. Only holds the
-// channels to ~15 ms, since each element buffers its output separately.
-let audioEls = [];
-let gainNodes = [];
-let panners = [];
-let pollTimer = null;
-let syncWatchdog = null;
-// Hysteresis: start correcting a follower past 15 ms (mics on one source
-// audibly flam well before 50 ms), then keep slewing until it's within 3 ms,
-// so a correction never parks a channel just under the trigger.
-const SYNC_START_SECONDS = 0.015;
-const SYNC_DONE_SECONDS = 0.003;
-const SYNC_INTERVAL_MS = 200;
-// Right after a play or seek the followers re-buffer and start late. The user
-// just caused a gap anyway, so snap them during this window instead of
-// slewing for seconds.
-const SETTLE_MS = 1500;
-let settleUntil = 0;
-const slewing = new Set();
-// Beyond this a follower has stalled or jumped, not merely drifted — slewing
-// would take too long, so we snap once. Below it we correct with a gentle,
-// pitch-preserved playbackRate nudge instead of a seek (a seek re-buffers and
-// clicks on mobile, which is what made playback there sound like it couldn't
-// keep up).
-const HARD_RESYNC_SECONDS = 0.35;
-const MAX_RATE_NUDGE = 0.06; // cap the slew at ±6% so the time-stretch stays subtle
-
-const channelCount = () => props.track.channels_count ?? 0;
-
-// Peaks envelope fetched async from object storage (see initWaveform).
-const peaksChannels = ref(null);
-
-const channelLabel = (i, total) => {
-    if (total <= 1) return 'Mono';
-    if (total === 2) return i === 0 ? 'L' : 'R';
-    return `Ch ${i + 1}`;
-};
-
-const formatBytes = (n) => {
-    if (n == null) return '—';
-    const u = ['B', 'KB', 'MB', 'GB'];
-    let i = 0;
-    while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
-    return `${n.toFixed(i ? 1 : 0)} ${u[i]}`;
-};
-
-const formatTime = (s) => {
-    if (s == null || Number.isNaN(s)) return '0:00';
-    const m = Math.floor(s / 60);
-    const sec = Math.floor(s % 60).toString().padStart(2, '0');
-    return `${m}:${sec}`;
-};
-
-const cssVar = (name, fallback) => {
-    const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-    return v || fallback;
-};
-
-// Build one Web Audio lane per channel: source → gain → panner →
-// destination, plus an analyser tap on the gain output for the peak meter.
-// Every channel is already mono (it has its own Opus file), so no
-// ChannelSplitter is needed — N independent sources sum at the destination.
-// The source is the decoded player's per-channel output, or (fallback) a
-// MediaElementSource for that channel's <audio>.
-//
-// Routing CORS-tainted media elements through Web Audio would silently mute
-// them, so we skip the graph entirely if the source can't be read off-origin
-// and let each element play "raw" without per-channel control.
-const setupMixer = (makeSource, channels, corsOk) => {
-    const Ctx = window.AudioContext || window.webkitAudioContext;
-
-    if (!Ctx || channels < 1 || !corsOk) {
-        mixerUnavailable.value = true;
-        return;
-    }
-
-    try {
-        audioCtx ??= new Ctx();
-
-        for (let i = 0; i < channels; i++) {
-            const source = makeSource(i);
-
-            const gain = audioCtx.createGain();
-            gain.gain.value = 1;
-
-            const panner = audioCtx.createStereoPanner();
-            panner.pan.value = 0;
-
-            // Post-fader peak meter tap. Small FFT — we only need time-domain
-            // peak, not a spectrum, so 256 samples is plenty and cheap.
-            const analyser = audioCtx.createAnalyser();
-            analyser.fftSize = 256;
-            analyser.smoothingTimeConstant = 0;
-
-            source.connect(gain);
-            gain.connect(panner);
-            gain.connect(analyser);
-            panner.connect(audioCtx.destination);
-
-            gainNodes.push(gain);
-            panners.push(panner);
-            analysers.push(analyser);
-        }
-
-        meterLevels.value = Array.from({ length: channels }, () => 0);
-
-        // Seed from a saved default mix when present (the owner's saved
-        // levels/pans/mutes are persisted on the track and apply to shared
-        // viewers too). Anything past the saved length falls back to the
-        // unity defaults so a re-encoded source with extra channels still loads.
-        const saved = props.track.default_mix ?? null;
-        levels.value = Array.from({ length: channels }, (_, i) => saved?.[i]?.level ?? 100);
-        pans.value = Array.from({ length: channels }, (_, i) => saved?.[i]?.pan ?? 0);
-        muted.value = Array.from({ length: channels }, (_, i) => !!saved?.[i]?.muted);
-        soloed.value = Array.from({ length: channels }, (_, i) => !!saved?.[i]?.solo);
-        boosts.value = Array.from({ length: channels }, (_, i) => Number(saved?.[i]?.boost ?? 0));
-        labels.value = Array.from({ length: channels }, (_, i) => props.track.channel_labels?.[i] ?? '');
-
-        // Push the seeded state into the audio graph directly (instantaneous,
-        // pre-playback) so the first playback already reflects the saved mix.
-        const anySolo = soloed.value.some(Boolean);
-        for (let i = 0; i < channels; i++) {
-            const audible = (!anySolo || soloed.value[i]) && !muted.value[i];
-            const trim = dbToLinear(boosts.value[i]);
-            gainNodes[i].gain.value = audible ? (levels.value[i] / 100) * trim : 0;
-            panners[i].pan.value = pans.value[i] / 100;
-        }
-    } catch (e) {
-        // A tainted (cross-origin) media source throws here; fall back to plain
-        // playback without per-channel control.
-        mixerUnavailable.value = true;
-    }
-};
-
-// A channel plays when (no channel is soloed OR this channel is soloed) AND it
-// isn't muted. Solo overrides other channels' levels, not this channel's mute.
-const channelAudible = (i) => {
-    const anySolo = soloed.value.some(Boolean);
-    return (!anySolo || soloed.value[i]) && !muted.value[i];
-};
-
-const applyGain = (i) => {
-    const node = gainNodes[i];
-    if (!node || !audioCtx) return;
-    const trim = dbToLinear(boosts.value[i]);
-    const value = channelAudible(i) ? (levels.value[i] / 100) * trim : 0;
-    node.gain.setTargetAtTime(value, audioCtx.currentTime, 0.015);
-};
-
-const adjustBoost = (i, delta) => {
-    const next = Math.max(0, Math.min(BOOST_MAX, (boosts.value[i] || 0) + delta));
-    if (next === boosts.value[i]) return;
-    boosts.value[i] = next;
-    applyGain(i);
-};
-
-// Auto-level the channels. Reads the cached peaks envelope (one [max, min,
-// max, min, …] list per channel) to estimate each channel's loudness, then
-// brings the quieter ones up to match the loudest by splitting the needed gain
-// between the 5 dB-stepped trim and the 0–100 % fader. Mute/solo/pan are left
-// alone — this only equalises levels.
-const automixApplied = ref(false);
-const automixAvailable = computed(() => {
-    return !!peaksChannels.value
-        && peaksChannels.value.length === channelCount()
-        && channelCount() >= 2;
-});
-
-const channelLoudness = (envelope) => {
-    if (!envelope?.length) return 0;
-    let sum = 0;
-    for (let i = 0; i < envelope.length; i++) sum += Math.abs(envelope[i]);
-    return sum / envelope.length;
-};
-
-const runAutomix = () => {
-    if (!automixAvailable.value || !gainNodes.length) return;
-
-    const loudness = peaksChannels.value.map(channelLoudness);
-    const target = Math.max(...loudness);
-    if (target <= 0) return; // every channel is silent — nothing to do
-
-    const channels = channelCount();
-    for (let i = 0; i < channels; i++) {
-        const L = loudness[i];
-        if (L <= 0) {
-            // Silent stays silent — bumping the fader would just amplify hiss.
-            levels.value[i] = 0;
-            boosts.value[i] = 0;
-            continue;
-        }
-        const ratio = target / L; // ≥ 1; how much lift this channel needs
-        const gainDb = 20 * Math.log10(ratio);
-        // Snap to the nearest 5 dB trim step that doesn't overshoot, then fill
-        // the remainder with the fader (which can't go above unity gain).
-        const trim = Math.max(0, Math.min(BOOST_MAX, Math.floor(gainDb / 5) * 5));
-        const remaining = ratio / dbToLinear(trim); // typically ≤ ~1.78
-        const fader = Math.max(0, Math.min(100, Math.round(remaining * 100)));
-        boosts.value[i] = trim;
-        levels.value[i] = fader;
-    }
-
-    applyAllGains();
-    automixApplied.value = true;
-};
-
-const resetAutomix = () => {
-    const channels = channelCount();
-    for (let i = 0; i < channels; i++) {
-        levels.value[i] = 100;
-        boosts.value[i] = 0;
-    }
-    applyAllGains();
-    automixApplied.value = false;
-};
-
-// Flipping any channel's solo changes which other channels are audible, so
-// re-apply gain on the whole strip.
-const applyAllGains = () => {
-    for (let i = 0; i < gainNodes.length; i++) applyGain(i);
-};
-
-const toggleMute = (i) => {
-    muted.value[i] = !muted.value[i];
-    applyGain(i);
-};
-
-const toggleSolo = (i) => {
-    soloed.value[i] = !soloed.value[i];
-    applyAllGains();
-};
-
-// Sample peak per channel and fall off ~6× per second. Reading time-domain
-// data is essentially free; the cost is the rAF loop, which we only run while
-// the track is playing.
-const meterBuffers = [];
-const startMeters = () => {
-    if (meterRafId || !analysers.length) return;
-    while (meterBuffers.length < analysers.length) {
-        meterBuffers.push(new Float32Array(analysers[meterBuffers.length].fftSize));
-    }
-    const tick = () => {
-        const next = meterLevels.value.slice();
-        for (let i = 0; i < analysers.length; i++) {
-            analysers[i].getFloatTimeDomainData(meterBuffers[i]);
-            let peak = 0;
-            const buf = meterBuffers[i];
-            for (let j = 0; j < buf.length; j++) {
-                const a = Math.abs(buf[j]);
-                if (a > peak) peak = a;
-            }
-            const prev = next[i] ?? 0;
-            // Fast attack, slow release for VU-meter feel.
-            next[i] = peak > prev ? peak : prev * 0.88;
-            if (next[i] < 0.0005) next[i] = 0;
-        }
-        meterLevels.value = next;
-        meterRafId = requestAnimationFrame(tick);
-    };
-    meterRafId = requestAnimationFrame(tick);
-};
-
-const stopMeters = () => {
-    if (meterRafId) cancelAnimationFrame(meterRafId);
-    meterRafId = null;
-    // Let the bars fall to zero so they don't freeze at their last value.
-    if (meterLevels.value.length) {
-        meterLevels.value = meterLevels.value.map(() => 0);
-    }
-};
-
-const applyPan = (i) => {
-    const node = panners[i];
-    if (!node || !audioCtx) return;
-    node.pan.setTargetAtTime(pans.value[i] / 100, audioCtx.currentTime, 0.01);
-};
-
-const resetPan = (i) => {
-    pans.value[i] = 0;
-    applyPan(i);
-};
-
-const panLabel = (v) => (v === 0 ? 'C' : v < 0 ? `L${-v}` : `R${v}`);
-
 const labelsStatus = ref(''); // '' | 'saving' | 'saved'
 let savedTimer = null;
-let labelInputs = [];
-
-const setLabelRef = (el, i) => {
-    if (el) labelInputs[i] = el;
-};
-
-// Tab/Shift+Tab jumps straight to the adjacent channel label, skipping the
-// faders and pan controls in between. At the ends, fall back to normal Tab.
-const focusAdjacentLabel = (event, i) => {
-    const next = labelInputs[i + (event.shiftKey ? -1 : 1)];
-    if (next) {
-        event.preventDefault();
-        next.focus();
-        next.select();
-    }
-};
-
-const csrfToken = () => decodeURIComponent(document.cookie.match(/XSRF-TOKEN=([^;]+)/)?.[1] || '');
-
-const apiFetch = (url, { method, body }) => fetch(url, {
-    method,
-    credentials: 'same-origin',
-    headers: {
-        ...(body ? { 'Content-Type': 'application/json' } : {}),
-        Accept: 'application/json',
-        'X-Requested-With': 'XMLHttpRequest',
-        'X-XSRF-TOKEN': csrfToken(),
-    },
-    ...(body ? { body: JSON.stringify(body) } : {}),
-});
-
 const saveLabels = async () => {
     labelsStatus.value = 'saving';
     try {
@@ -443,14 +96,6 @@ const saveLabels = async () => {
 const mixStatus = ref(''); // '' | 'saving' | 'saved'
 let mixStatusTimer = null;
 const hasDefaultMix = ref(!!props.track.default_mix);
-
-const currentMix = () => levels.value.map((lvl, i) => ({
-    level: lvl,
-    pan: pans.value[i] ?? 0,
-    muted: !!muted.value[i],
-    solo: !!soloed.value[i],
-    boost: boosts.value[i] ?? 0,
-}));
 
 const saveDefaultMix = async () => {
     mixStatus.value = 'saving';
@@ -486,19 +131,7 @@ const confirmCopyMix = () => {
 };
 
 const applyMixSource = (source) => {
-    if (!source?.default_mix) return;
-    const channels = channelCount();
-    for (let i = 0; i < channels; i++) {
-        const entry = source.default_mix[i];
-        if (!entry) continue;
-        levels.value[i] = entry.level ?? 100;
-        pans.value[i] = entry.pan ?? 0;
-        muted.value[i] = !!entry.muted;
-        soloed.value[i] = !!entry.solo;
-        boosts.value[i] = Number(entry.boost ?? 0);
-        applyPan(i);
-    }
-    applyAllGains();
+    if (source?.default_mix) mixer.applyMix(source.default_mix);
 };
 
 // "Apply to event": copy the live faders (as the default mix) or the channel
@@ -582,6 +215,13 @@ const saveName = async () => {
     }
 };
 
+// Phones have no room for an editable heading, so they rename in a dialog.
+const renameTarget = ref(null);
+const onRenamed = (name) => {
+    props.track.name = name;
+    trackName.value = name;
+};
+
 // Apply a template's ordered labels onto this track's channels by index
 // (extra template entries are ignored, missing ones clear the channel).
 const applyTemplate = (template) => {
@@ -607,7 +247,7 @@ const templatesMenuItems = computed(() => {
     });
     if (props.eventSiblings) {
         items.push({
-            label: 'Apply to all tracks in event…',
+            label: 'Apply to all songs in event…',
             icon: 'pi pi-clone',
             disabled: !props.eventSiblings.matching,
             command: () => openEventApply('labels'),
@@ -631,7 +271,7 @@ const defaultMixMenuItems = computed(() => {
     }
     if (props.eventSiblings) {
         items.push({
-            label: 'Apply to all tracks in event…',
+            label: 'Apply to all songs in event…',
             icon: 'pi pi-clone',
             disabled: !props.eventSiblings.matching,
             command: () => openEventApply('mix'),
@@ -640,7 +280,7 @@ const defaultMixMenuItems = computed(() => {
     if (mixSourceList.value.length) {
         items.push({ separator: true });
         items.push({
-            label: 'Copy mix from another track…',
+            label: 'Copy mix from another song…',
             icon: 'pi pi-copy',
             command: () => {
                 selectedCopyMixId.value = mixSourceList.value[0]?.id ?? null;
@@ -726,713 +366,197 @@ const copyShareUrl = async () => {
     }
 };
 
-// Whether the per-channel streams are readable from this origin. Same-origin
-// routes always are; an off-origin presigned URL (R2/S3) depends on the
-// bucket's CORS. Probing channel 0 is enough — every channel rides the same
-// bucket policy.
-const streamReachable = async () => {
-    if (props.track.stream_cross_origin !== 'anonymous') return true;
-    const url = props.track.channels?.[0]?.stream_url;
-    if (!url) return false;
-    try {
-        const res = await fetch(url, { headers: { Range: 'bytes=0-0' } });
-        return res.ok || res.status === 206;
-    } catch {
-        return false; // CORS-blocked or unreachable
-    }
+// Everything beside the channels goes in one menu on a phone.
+const phoneMenu = ref(null);
+const phoneMenuItems = computed(() => [
+    { label: shareUrl.value ? 'Sharing' : 'Share', icon: 'pi pi-share-alt', command: openShare },
+    { label: 'Rename song', icon: 'pi pi-pencil', command: () => { renameTarget.value = { id: props.track.id, name: trackName.value }; } },
+    {
+        label: automixApplied.value ? 'Undo automix' : 'Automix',
+        icon: 'pi pi-bolt',
+        disabled: !automixAvailable.value,
+        command: toggleAutomix,
+    },
+    { label: 'Saved mix', items: defaultMixMenuItems.value },
+    { label: 'Channel names', items: templatesMenuItems.value },
+]);
+const toggleAutomix = () => (automixApplied.value ? resetAutomix() : runAutomix());
+
+// Three popups that draw their rows the same way.
+const menus = {
+    names: { ref: templatesMenu, items: templatesMenuItems },
+    mix: { ref: defaultMixMenu, items: defaultMixMenuItems },
+    phone: { ref: phoneMenu, items: phoneMenuItems },
 };
 
-/**
- * Fetch one peaks JSON per channel in parallel and shape the result for
- * wavesurfer's splitChannels rendering: an array of flat [max, min, …]
- * arrays, one per channel, in channel-index order. Any channel that fails
- * loads as an empty array so the waveform draws a flat line rather than
- * blowing up the whole page (regenerate path: `tracks:reprocess`).
- *
- * @returns {Promise<number[][]>}  one envelope per channel, possibly empty
- */
-const loadPeaks = async () => {
-    const list = props.track.channels ?? [];
-    if (list.length === 0) return [];
+const status = computed(() => {
+    const now = [labelsStatus.value, mixStatus.value];
+    return now.includes('saving') ? 'Saving…' : now.includes('saved') ? 'Saved' : '';
+});
 
-    const credentials = props.track.stream_cross_origin === 'anonymous' ? 'omit' : 'include';
-
-    const fetchOne = async (channel) => {
-        if (!channel?.peaks_url) return [];
-        try {
-            const res = await fetch(channel.peaks_url, { credentials });
-            if (!res.ok) return [];
-            const body = await res.json();
-            return Array.isArray(body?.peaks) ? body.peaks : [];
-        } catch {
-            return [];
-        }
-    };
-
-    return Promise.all(list.map(fetchOne));
+// "Previous" restarts the song once it's a little way in, like the set player.
+const previous = () => {
+    if (currentTime.value > 3 || !props.set?.previous) return seek(0);
+    router.visit(props.set.previous.url);
 };
+const next = () => props.set?.next && router.visit(props.set.next.url);
 
-let initStarted = false;
-let unmounted = false;
-
-const initWaveform = async () => {
-    if (initStarted || !waveformEl.value) return;
-    initStarted = true; // guard the await window against a second trigger
-
-    const channels = channelCount();
-    const channelMeta = props.track.channels ?? [];
-    if (channels === 0 || channelMeta.length !== channels) {
-        loadError.value = 'No channel streams available for this track.';
-        return;
-    }
-
-    // Pull peaks for every channel in parallel with the CORS probe and the
-    // decoded player's first fetch. The probe gates whether the fallback can
-    // route audio through Web Audio at all (a tainted MediaElementSource
-    // silently mutes).
-    const [corsOk, envelopes, decoded] = await Promise.all([
-        streamReachable(),
-        loadPeaks(),
-        loadDecodedPlayer(channelMeta),
-    ]);
-
-    if (unmounted) {
-        decoded?.destroy();
-        decoded?.ctx.close();
-        return;
-    }
-    peaksChannels.value = envelopes;
-    player = decoded;
-    if (!player) createFallbackElements(channelMeta, corsOk);
-
-    ws = WaveSurfer.create({
-        container: waveformEl.value,
-        media: player ?? audioEls[0],
-        peaks: peaksChannels.value,
-        duration: props.track.duration_seconds ?? undefined,
-        splitChannels: channels > 1 ? Array.from({ length: channels }, () => ({})) : undefined,
-        height: waveformHeight(channels, waveformExpanded.value),
-        waveColor: cssVar('--p-primary-200', '#c7d2fe'),
-        progressColor: cssVar('--p-primary-color', '#6366f1'),
-        cursorColor: cssVar('--p-text-color', '#1f2937'),
-        cursorWidth: 2,
-        barWidth: 2,
-        barGap: 1,
-        barRadius: 2,
-        normalize: false,
-    });
-
-    if (player) {
-        setupMixer((i) => player.outputs[i], channels, true);
-        audioReady.value = true; // load() resolved: the opening is decoded
-    } else {
-        setupMixer((i) => audioCtx.createMediaElementSource(audioEls[i]), channels, corsOk);
-        bindChannelSync();
-        audioEls[0].addEventListener('canplay', () => { audioReady.value = true; });
-    }
-
-    ws.on('ready', () => { isReady.value = true; });
-    ws.on('play', () => {
-        isPlaying.value = true;
-        audioCtx?.resume();
-        startMeters();
-    });
-    ws.on('pause', () => { isPlaying.value = false; stopMeters(); });
-    ws.on('finish', () => { isPlaying.value = false; stopMeters(); });
-    ws.on('timeupdate', (t) => { currentTime.value = t; });
-    ws.on('error', (e) => { loadError.value = e?.message || String(e); });
-    ws.on('ready', () => {
-        observeControlsVisibility();
-    });
-};
-
-// Build the sample-locked player, or null when this browser can't decode Opus
-// or the streams can't be range-fetched and parsed, in which case the caller
-// falls back to <audio> elements. Owns creating the AudioContext, at Opus's
-// native 48 kHz so decoded blocks play without per-block resampling.
-const loadDecodedPlayer = async (channelMeta) => {
-    const Ctx = window.AudioContext || window.webkitAudioContext;
-    if (!Ctx || !(await isMultitrackDecodeSupported())) return null;
-
-    // iOS treats Web Audio as "ambient" and the ringer switch silences it;
-    // claim a playback session like a music app.
-    if (navigator.audioSession) navigator.audioSession.type = 'playback';
-
-    let ctx;
-    try {
-        ctx = new Ctx({ sampleRate: 48000 });
-    } catch {
-        ctx = new Ctx();
-    }
-    const candidate = new MultitrackPlayer({
-        ctx,
-        urls: channelMeta.map((c) => c.stream_url),
-        credentials: props.track.stream_cross_origin === 'anonymous' ? 'omit' : 'include',
-        duration: props.track.duration_seconds ?? undefined,
-    });
-    try {
-        await candidate.load();
-    } catch (e) {
-        console.warn('Falling back to <audio> playback:', e);
-        candidate.destroy();
-        ctx.close();
-        return null;
-    }
-    if (unmounted) {
-        candidate.destroy();
-        ctx.close();
-        return null;
-    }
-    audioCtx = ctx;
-    return candidate;
-};
-
-const createFallbackElements = (channelMeta, corsOk) => {
-    // One <audio> per channel. Element 0 is the playhead — wavesurfer drives
-    // it directly via the `media` option, and its play/pause/seeking events
-    // are mirrored onto the rest in the watchdog setup below. All elements
-    // share an AudioContext built once by setupMixer().
-    audioEls = channelMeta.map((channel) => {
-        const audio = new Audio();
-        // Buffer ahead instead of waiting for the play tap: on mobile, N streams
-        // racing to download the instant you hit play is what starves the
-        // followers and makes them stutter. 'auto' lets each lane fill early.
-        audio.preload = 'auto';
-        // Keep pitch constant when the drift watchdog (or the user's speed
-        // control) nudges playbackRate, so a slewing channel time-stretches
-        // rather than detuning against the others.
-        audio.preservesPitch = true;
-        if ('webkitPreservesPitch' in audio) audio.webkitPreservesPitch = true;
-        if ('mozPreservesPitch' in audio) audio.mozPreservesPitch = true;
-        if (corsOk) audio.crossOrigin = props.track.stream_cross_origin;
-        audio.src = channel.stream_url;
-        return audio;
-    });
-};
-
-/**
- * Mirror the playhead element's transport onto the rest, and start a soft
- * watchdog that snaps any straggler back to the playhead if drift exceeds the
- * threshold. The sync-test page measured drift well below this threshold on
- * Chrome, so the watchdog is mostly insurance — but the per-event sync is the
- * actual mechanism that keeps the channels lined up across user actions.
- */
-const bindChannelSync = () => {
-    if (audioEls.length <= 1) return;
-    const [primary, ...followers] = audioEls;
-
-    primary.addEventListener('play', () => {
-        settleUntil = performance.now() + SETTLE_MS;
-        for (const el of followers) {
-            try {
-                // Only seek when actually apart: assigning currentTime always
-                // re-buffers, which made every follower start behind the primary.
-                if (Math.abs(el.currentTime - primary.currentTime) > SYNC_DONE_SECONDS) {
-                    el.currentTime = primary.currentTime;
-                }
-                el.play().catch(() => {});
-            } catch {}
-        }
-        if (!syncWatchdog) syncWatchdog = setInterval(driftCheck, SYNC_INTERVAL_MS);
-    });
-    primary.addEventListener('pause', () => {
-        for (const el of followers) { try { el.pause(); } catch {} }
-        clearInterval(syncWatchdog);
-        syncWatchdog = null;
-        // Paused followers can stop a few ms apart; line them up for the next play.
-        for (const el of followers) { try { el.currentTime = primary.currentTime; } catch {} }
-    });
-    primary.addEventListener('seeking', () => {
-        settleUntil = performance.now() + SETTLE_MS;
-        for (const el of followers) { try { el.currentTime = primary.currentTime; } catch {} }
-    });
-    primary.addEventListener('ratechange', () => {
-        for (const el of followers) { try { el.playbackRate = primary.playbackRate; } catch {} }
-    });
-    primary.addEventListener('ended', () => {
-        clearInterval(syncWatchdog);
-        syncWatchdog = null;
-    });
-};
-
-const driftCheck = () => {
-    if (audioEls.length <= 1) return;
-    const primary = audioEls[0];
-    const ref = primary.currentTime;
-    const base = primary.playbackRate || 1;
-    // While the primary itself is seeking or buffering its clock isn't a
-    // trustworthy reference; wait for it.
-    if (primary.seeking || primary.paused) return;
-    const settling = performance.now() < settleUntil;
-    for (let i = 1; i < audioEls.length; i++) {
-        const el = audioEls[i];
-        if (el.paused || el.ended || el.seeking) continue; // the event handlers own these
-        const drift = el.currentTime - ref; // + = running ahead, − = lagging
-        const ad = Math.abs(drift);
-        if (ad > HARD_RESYNC_SECONDS || (settling && ad > SYNC_START_SECONDS)) {
-            // A stall or jump slipped through (or we're just after a play/seek):
-            // a nudge can't close this in time.
-            try { el.currentTime = ref; } catch {}
-            if (el.playbackRate !== base) el.playbackRate = base;
-            slewing.delete(i);
-        } else if (ad > SYNC_START_SECONDS || (slewing.has(i) && ad > SYNC_DONE_SECONDS)) {
-            // Slew back gently: ahead → slow down, behind → speed up. With
-            // preservesPitch on (set at creation) this time-stretches rather
-            // than detuning, so it's inaudible — and unlike a seek it never
-            // re-buffers. Proportional to the gap (closing ~40% of it per tick,
-            // so it can't overshoot), clamped to MAX_RATE_NUDGE.
-            const k = Math.min(MAX_RATE_NUDGE, ad * 2);
-            const rate = drift > 0 ? base * (1 - k) : base * (1 + k);
-            if (Math.abs(el.playbackRate - rate) > 0.0005) el.playbackRate = rate;
-            slewing.add(i);
-        } else {
-            slewing.delete(i);
-            if (Math.abs(el.playbackRate - base) > 0.0005) {
-                el.playbackRate = base; // back in sync — restore the user's chosen speed
-            }
-        }
-    }
-};
-
-// Show a floating play/time bar when the main controls scroll off-screen.
-let controlsObserver = null;
-const observeControlsVisibility = () => {
-    if (controlsObserver || !controlsEl.value || typeof IntersectionObserver === 'undefined') return;
-    controlsObserver = new IntersectionObserver(([entry]) => {
-        showMiniTransport.value = !entry.isIntersecting;
-    }, { threshold: 0 });
-    controlsObserver.observe(controlsEl.value);
-};
-
-const togglePlay = () => ws?.playPause();
-
-const restart = () => {
-    ws?.seekTo(0);
-    ws?.play();
-};
-
-const seekBy = (delta) => {
-    if (!ws) return;
-    const duration = ws.getDuration() || props.track.duration_seconds || 0;
-    if (!duration) return;
-    const next = Math.max(0, Math.min(duration, (ws.getCurrentTime() || 0) + delta));
-    ws.seekTo(next / duration);
-};
+const seekBy = (delta) => seek(currentTime.value + delta);
 
 // Space/J/K/L/←/→/Home for transport; ignored while typing in inputs so the
-// channel-label and region-name fields keep their normal keys.
+// name fields keep their normal keys, and in the set player's bar.
 const onKeyDown = (e) => {
     if (!document.hasFocus()) return;
     const target = e.target;
-    if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return;
+    if (target?.closest?.('.player')) return;
+    if (target?.type === 'range') {
+        // A slider keeps the arrows for its own value; the waveform is for seeking anyway.
+        if (target.dataset.seek === undefined && e.key.startsWith('Arrow')) return;
+    } else if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
+        return;
+    }
     if (e.metaKey || e.ctrlKey || e.altKey) return;
 
-    switch (e.key) {
-        case ' ':
-            e.preventDefault();
-            togglePlay();
-            break;
-        case 'ArrowLeft':
-            e.preventDefault();
-            seekBy(e.shiftKey ? -30 : -5);
-            break;
-        case 'ArrowRight':
-            e.preventDefault();
-            seekBy(e.shiftKey ? 30 : 5);
-            break;
-        case 'j':
-        case 'J':
-            e.preventDefault();
-            seekBy(-10);
-            break;
-        case 'l':
-        case 'L':
-            e.preventDefault();
-            seekBy(10);
-            break;
-        case 'k':
-        case 'K':
-            e.preventDefault();
-            togglePlay();
-            break;
-        case 'Home':
-            e.preventDefault();
-            restart();
-            break;
-    }
+    const actions = {
+        ' ': togglePlay,
+        k: togglePlay,
+        ArrowLeft: () => seekBy(e.shiftKey ? -30 : -5),
+        ArrowRight: () => seekBy(e.shiftKey ? 30 : 5),
+        j: () => seekBy(-10),
+        l: () => seekBy(10),
+        Home: () => seek(0),
+    };
+    const action = actions[e.key.length === 1 ? e.key.toLowerCase() : e.key];
+    if (!action) return;
+    e.preventDefault();
+    action();
 };
 
+let pollTimer = null;
 onMounted(() => {
     window.addEventListener('keydown', onKeyDown);
-    narrowMq = window.matchMedia('(max-width: 640px)');
-    isNarrow.value = narrowMq.matches;
     narrowMq.addEventListener('change', onNarrowChange);
     if (props.track.ready) {
-        nextTick(initWaveform);
+        mixer.start();
     } else {
-        // Peaks are generated by a queued job; poll until they land.
+        // The channels are still being uploaded; look again until they land.
         pollTimer = setInterval(() => {
             router.reload({ only: ['track'], preserveScroll: true });
         }, 4000);
     }
 });
 
-watch(waveformExpanded, (expanded) => {
-    if (!ws) return;
-    ws.setOptions({ height: waveformHeight(channelCount(), expanded) });
-});
-
-// When polling refreshes the prop and peaks become ready, build the player.
 watch(() => props.track.ready, (ready) => {
-    if (ready && !ws) {
-        clearInterval(pollTimer);
-        pollTimer = null;
-        nextTick(initWaveform);
-    }
+    if (!ready) return;
+    clearInterval(pollTimer);
+    mixer.start();
 });
 
 onBeforeUnmount(() => {
     window.removeEventListener('keydown', onKeyDown);
-    narrowMq?.removeEventListener('change', onNarrowChange);
-    narrowMq = null;
-    stopMeters();
-    controlsObserver?.disconnect();
-    controlsObserver = null;
+    narrowMq.removeEventListener('change', onNarrowChange);
     clearInterval(pollTimer);
-    clearInterval(syncWatchdog);
-    syncWatchdog = null;
     clearTimeout(savedTimer);
     clearTimeout(mixStatusTimer);
-    ws?.destroy();
-    ws = null;
-    unmounted = true;
-    player?.destroy();
-    player = null;
-    // Stop the follower elements explicitly — wavesurfer's destroy only pauses
-    // its own media (element 0). Clear src so the browser releases the
-    // underlying decoders.
-    for (const el of audioEls) {
-        try { el.pause(); el.removeAttribute('src'); el.load(); } catch {}
-    }
-    audioEls = [];
-    audioCtx?.close();
-    audioCtx = null;
-    gainNodes = [];
-    panners = [];
-    analysers = [];
-    pans.value = [];
-    soloed.value = [];
-    boosts.value = [];
-    meterLevels.value = [];
-    labels.value = [];
-    labelInputs = [];
 });
 </script>
 
 <template>
     <Head :title="trackName" />
+    <Toast />
 
-    <!-- A track in an event lives under Events; a loose one under Library. -->
-    <component
-        :is="Layout"
-        :breadcrumbs="breadcrumbs"
-        v-bind="canEdit ? { immersive: true, section: breadcrumbs.length > 1 ? 'events' : 'library' } : {}"
-    >
-        <template #header>
-            <div class="header-row">
-                <div v-if="canEdit" class="title-field">
-                    <input
-                        v-model="trackName"
-                        class="page-title-input"
-                        maxlength="255"
-                        aria-label="Track name"
-                        @blur="saveName"
-                        @keyup.enter="$event.target.blur()"
-                    />
+    <component :is="Layout" v-bind="layoutProps">
+        <!-- A shared song opens with its whole title, however long, like the shared show page. -->
+        <header v-if="!canEdit" class="lead">
+            <div class="wrap">
+                <Link v-if="up" :href="up.href" class="up"><i class="pi pi-arrow-left" aria-hidden="true" />{{ up.label }}</Link>
+                <p v-if="set?.band" class="band">{{ set.band }}</p>
+                <h1>{{ trackName }}</h1>
+                <p v-if="set" class="where">{{ set.event }}, {{ place }}</p>
+            </div>
+        </header>
+
+        <MixerPhone v-if="isNarrow" :mixer="mixer" :set="set" :ready="track.ready" :can-edit="canEdit" @previous="previous" @next="next" @save-labels="saveLabels">
+            <template v-if="canEdit" #header>
+                <Link :href="up.href" class="icon" :aria-label="`Back to ${up.label}`"><i class="pi pi-arrow-left" aria-hidden="true" /></Link>
+                <div class="phone-title">
+                    <h1>{{ trackName }}</h1>
+                    <p role="status">{{ status || (set ? `${set.event}, ${place}` : facts) }}</p>
                 </div>
-                <h2 v-else class="page-title">{{ trackName }}</h2>
-                <Tag v-if="!canEdit" value="Shared" severity="info" />
-                <Button
-                    v-if="canEdit"
-                    :icon="shareUrl ? 'pi pi-link' : 'pi pi-share-alt'"
-                    :label="shareUrl ? 'Sharing' : 'Share'"
-                    :severity="shareUrl ? 'success' : 'secondary'"
-                    :outlined="!shareUrl"
-                    size="small"
-                    @click="openShare"
-                />
+                <button type="button" class="icon" aria-label="Share, channel names and saved mixes" aria-haspopup="true" @click="phoneMenu.toggle($event)"><i class="pi pi-ellipsis-v" aria-hidden="true" /></button>
+            </template>
+        </MixerPhone>
+
+        <div v-else class="wide" :class="{ wrap: !canEdit }">
+            <div v-if="canEdit" class="head">
+                <div class="title">
+                    <Breadcrumbs :items="breadcrumbs" />
+                    <h1><input v-model="trackName" maxlength="255" aria-label="Song name" @blur="saveName" @keyup.enter="$event.target.blur()" /></h1>
+                    <p>{{ facts }}</p>
+                </div>
+                <div class="buttons">
+                    <span class="status" role="status">{{ status }}</span>
+                    <button
+                        type="button"
+                        class="btn btn-outline"
+                        :disabled="!automixAvailable || !audioReady"
+                        :title="automixApplied ? 'Bring back the levels from before' : 'Lift quieter channels up to the loudest'"
+                        @click="toggleAutomix"
+                    >{{ automixApplied ? 'Undo automix' : 'Automix' }}</button>
+                    <button type="button" class="btn btn-outline" aria-haspopup="true" :disabled="!labels.length" @click="templatesMenu.toggle($event)">Channel names</button>
+                    <button type="button" class="btn btn-outline" aria-haspopup="true" :disabled="!labels.length" @click="defaultMixMenu.toggle($event)">
+                        <i v-if="hasDefaultMix" class="pi pi-check" aria-label="Saved" />Default mix
+                    </button>
+                    <button type="button" class="btn btn-outline" @click="openShare"><i :class="shareUrl ? 'pi pi-check' : 'pi pi-share-alt'" aria-hidden="true" />{{ shareUrl ? 'Shared' : 'Share' }}</button>
+                </div>
             </div>
-        </template>
+            <p v-else class="facts">{{ facts }}</p>
 
-        <div class="stack">
-            <div class="meta-strip">
-                <Tag v-if="track.ready" severity="success" value="Ready" />
-                <Tag v-else severity="warn" value="Processing" />
-                <span class="meta-chip"><i class="pi pi-sliders-v" /> {{ channelCount() || '—' }} ch</span>
-                <span class="meta-chip"><i class="pi pi-clock" /> {{ formatTime(track.duration_seconds) }}</span>
-                <span class="meta-chip"><i class="pi pi-file" /> {{ formatBytes(track.size) }}</span>
-                <span v-if="track.mime" class="meta-chip">{{ track.mime }}</span>
+            <Message v-if="loadError" severity="error" :closable="false">Couldn't load the audio: {{ loadError }}</Message>
+            <Message v-if="mixerUnavailable" severity="warn" :closable="false">This browser can play the song but can't mix its channels.</Message>
+            <div v-if="!track.ready" class="waiting">
+                <i class="pi pi-spin pi-spinner" aria-hidden="true" />
+                <p><strong>Still processing</strong><br />This page updates by itself when the song is ready.</p>
             </div>
-
-            <Card>
-                <template #content>
-                    <Message v-if="loadError" severity="error" :closable="false">
-                        Couldn't load audio: {{ loadError }}
-                    </Message>
-
-                    <template v-if="track.ready">
-                        <div class="waveform-wrap">
-                            <div ref="waveformEl" class="waveform" :class="{ 'is-loading': !isReady || !audioReady }" />
-                            <div v-if="!isReady || !audioReady" class="waveform-loading" role="status" aria-live="polite">
-                                <i class="pi pi-spin pi-spinner" />
-                                <span>{{ !isReady ? 'Loading waveform…' : 'Buffering audio…' }}</span>
-                            </div>
-                        </div>
-
-                        <div ref="controlsEl" class="controls">
-                            <Button
-                                :icon="isPlaying ? 'pi pi-pause' : 'pi pi-play'"
-                                :label="isPlaying ? 'Pause' : 'Play'"
-                                :disabled="!isReady || !audioReady"
-                                @click="togglePlay"
-                            />
-                            <Button
-                                icon="pi pi-replay"
-                                text
-                                rounded
-                                :disabled="!isReady || !audioReady"
-                                aria-label="Restart"
-                                @click="restart"
-                            />
-                            <span class="time">
-                                {{ formatTime(currentTime) }} / {{ formatTime(track.duration_seconds) }}
-                            </span>
-                            <span class="shortcut-hint" aria-hidden="true">Space ⏯ · ← → seek · J/L ±10s</span>
-                            <Button
-                                :icon="waveformExpanded ? 'pi pi-chevron-up' : 'pi pi-chevron-down'"
-                                :label="waveformExpanded ? 'Collapse' : 'Expand'"
-                                text
-                                size="small"
-                                severity="secondary"
-                                class="expand-toggle"
-                                :aria-label="waveformExpanded ? 'Collapse waveform' : 'Expand waveform'"
-                                :aria-pressed="waveformExpanded"
-                                @click="waveformExpanded = !waveformExpanded"
-                            />
-                        </div>
-                    </template>
-
-                    <div v-else class="processing">
-                        <i class="pi pi-spin pi-spinner" />
-                        <div>
-                            <p class="processing-title">Generating waveform…</p>
-                            <p class="processing-sub">This refreshes automatically when it's ready.</p>
-                        </div>
-                    </div>
-                </template>
-            </Card>
-
-            <Card v-if="track.ready && levels.length">
-                <template #title>
-                    <div class="mixer-header">
-                        <span class="mixer-title">Channel mixer</span>
-                        <div v-if="canEdit" class="mixer-actions">
-                            <span class="mixer-status" :class="{ visible: labelsStatus || mixStatus }">
-                                <template v-if="labelsStatus === 'saving' || mixStatus === 'saving'">Saving…</template>
-                                <template v-else-if="labelsStatus === 'saved' || mixStatus === 'saved'"><i class="pi pi-check" /> Saved</template>
-                            </span>
-                            <Tag v-if="hasDefaultMix" value="Default mix saved" severity="success" class="mix-tag" />
-                            <Button
-                                :label="automixApplied ? 'Reset' : 'Automix'"
-                                :icon="automixApplied ? 'pi pi-refresh' : 'pi pi-bolt'"
-                                size="small"
-                                :outlined="!automixApplied"
-                                :severity="automixApplied ? 'warning' : 'primary'"
-                                class="automix-btn"
-                                :disabled="!automixAvailable"
-                                :title="automixAvailable
-                                    ? (automixApplied ? 'Restore unity faders and clear trim' : 'Balance channels: lift quieter ones up to the loudest using trim + fader')
-                                    : 'Automix needs a finished waveform with 2+ channels'"
-                                @click="automixApplied ? resetAutomix() : runAutomix()"
-                            />
-                            <Button
-                                label="Channel names"
-                                icon="pi pi-tag"
-                                size="small"
-                                outlined
-                                aria-haspopup="true"
-                                aria-controls="templates-menu"
-                                @click="templatesMenu.toggle($event)"
-                            />
-                            <Menu
-                                id="templates-menu"
-                                ref="templatesMenu"
-                                :model="templatesMenuItems"
-                                popup
-                            >
-                                <template #item="{ item, props: itemProps }">
-                                    <a v-if="item.template" v-bind="itemProps.action" class="menu-template-row">
-                                        <span class="menu-template-name">{{ item.label }}</span>
-                                        <i
-                                            class="pi pi-trash menu-template-del"
-                                            :aria-label="`Delete template ${item.label}`"
-                                            @click.stop.prevent="deleteTemplate(item.template)"
-                                        />
-                                    </a>
-                                    <a v-else v-bind="itemProps.action">
-                                        <span v-if="item.icon" :class="item.icon" v-bind="itemProps.icon" />
-                                        <span v-bind="itemProps.label">{{ item.label }}</span>
-                                    </a>
-                                </template>
-                            </Menu>
-                            <Button
-                                label="Default mix"
-                                icon="pi pi-sliders-h"
-                                size="small"
-                                outlined
-                                aria-haspopup="true"
-                                aria-controls="defaultmix-menu"
-                                @click="defaultMixMenu.toggle($event)"
-                            />
-                            <Menu
-                                id="defaultmix-menu"
-                                ref="defaultMixMenu"
-                                :model="defaultMixMenuItems"
-                                popup
-                            />
-                        </div>
-                    </div>
-                </template>
-                <template #content>
-                    <div class="mixer">
-                        <div
-                            v-for="(lvl, i) in levels"
-                            :key="i"
-                            class="fader"
-                            :class="{
-                                muted: muted[i],
-                                silenced: soloed.some(Boolean) && !soloed[i] && !muted[i],
-                                'is-horizontal': isNarrow,
-                            }"
-                        >
-                            <span class="fader-val">{{ muted[i] ? 'muted' : `${lvl}%` }}</span>
-                            <div class="trim" :class="{ active: (boosts[i] || 0) > 0 }">
-                                <button
-                                    type="button"
-                                    class="trim-step"
-                                    :disabled="(boosts[i] || 0) <= 0"
-                                    :aria-label="`Decrease trim for ${channelLabel(i, levels.length)}`"
-                                    @click="adjustBoost(i, -5)"
-                                >−</button>
-                                <span
-                                    class="trim-val"
-                                    :title="`Preamp trim: +${boosts[i] || 0} dB`"
-                                >+{{ boosts[i] || 0 }}</span>
-                                <button
-                                    type="button"
-                                    class="trim-step"
-                                    :disabled="(boosts[i] || 0) >= BOOST_MAX"
-                                    :aria-label="`Increase trim for ${channelLabel(i, levels.length)}`"
-                                    @click="adjustBoost(i, 5)"
-                                >+</button>
-                            </div>
-                            <div class="fader-stack">
-                                <div class="meter" :aria-hidden="true">
-                                    <div class="meter-fill" :style="{ height: ((meterLevels[i] || 0) * 100) + '%' }" />
-                                </div>
-                                <div class="fader-slot" :aria-hidden="true">
-                                    <Slider
-                                        v-model="levels[i]"
-                                        :orientation="isNarrow ? 'horizontal' : 'vertical'"
-                                        :min="0"
-                                        :max="100"
-                                        :disabled="muted[i]"
-                                        class="fader-slider"
-                                        @update:model-value="applyGain(i)"
-                                    />
-                                </div>
-                            </div>
-                            <div class="ms-buttons">
-                                <button
-                                    type="button"
-                                    class="ms-btn ms-mute"
-                                    :class="{ active: muted[i] }"
-                                    :aria-label="`Mute ${channelLabel(i, levels.length)}`"
-                                    :aria-pressed="muted[i]"
-                                    @click="toggleMute(i)"
-                                >M</button>
-                                <button
-                                    type="button"
-                                    class="ms-btn ms-solo"
-                                    :class="{ active: soloed[i] }"
-                                    :aria-label="`Solo ${channelLabel(i, levels.length)}`"
-                                    :aria-pressed="soloed[i]"
-                                    @click="toggleSolo(i)"
-                                >S</button>
-                            </div>
-                            <div v-if="canEdit" class="label-field">
-                                <input
-                                    :ref="(el) => setLabelRef(el, i)"
-                                    v-model="labels[i]"
-                                    class="fader-label-input"
-                                    :placeholder="channelLabel(i, levels.length)"
-                                    maxlength="60"
-                                    :aria-label="`Label for ${channelLabel(i, levels.length)}`"
-                                    :title="`Rename ${channelLabel(i, levels.length)}`"
-                                    @blur="saveLabels"
-                                    @keyup.enter="$event.target.blur()"
-                                    @keydown.tab="focusAdjacentLabel($event, i)"
-                                />
-                            </div>
-                            <span v-else class="fader-label">{{ labels[i] || channelLabel(i, levels.length) }}</span>
-
-                            <div class="pan" :title="`Pan ${channelLabel(i, levels.length)} — double-click to center`">
-                                <span class="pan-end">L</span>
-                                <div class="pan-track" @dblclick="resetPan(i)">
-                                    <Slider
-                                        v-model="pans[i]"
-                                        :min="-100"
-                                        :max="100"
-                                        class="pan-slider"
-                                        :aria-label="`Pan ${channelLabel(i, levels.length)}`"
-                                        @update:model-value="applyPan(i)"
-                                    />
-                                </div>
-                                <span class="pan-end">R</span>
-                                <span class="pan-val">{{ panLabel(pans[i]) }}</span>
-                            </div>
-                        </div>
-                    </div>
-                </template>
-            </Card>
-
-            <Message v-else-if="track.ready && mixerUnavailable" severity="warn" :closable="false">
-                Per-channel faders aren't available for this audio source (the browser couldn't access its channels).
-            </Message>
-
+            <MixerTable v-else :mixer="mixer" :channels="track.channels_count" :can-edit="canEdit" @save-labels="saveLabels" />
         </div>
 
-        <Transition name="mini-fade">
-            <div v-if="showMiniTransport && track.ready" class="mini-transport" role="region" aria-label="Floating transport">
-                <Button
-                    :icon="isPlaying ? 'pi pi-pause' : 'pi pi-play'"
-                    rounded
-                    :disabled="!isReady || !audioReady"
-                    :aria-label="isPlaying ? 'Pause' : 'Play'"
-                    @click="togglePlay"
-                />
-                <span class="mini-time">
-                    {{ formatTime(currentTime) }} / {{ formatTime(track.duration_seconds) }}
-                </span>
-                <span class="mini-title">{{ trackName }}</span>
+        <section v-if="!isNarrow && track.ready" class="transport" aria-label="Mixer player">
+            <div class="wrap">
+                <div class="steps">
+                    <button type="button" class="step" aria-label="Previous song" :disabled="!audioReady" @click="previous"><i class="pi pi-step-backward" aria-hidden="true" /></button>
+                    <button type="button" class="play" :aria-label="isPlaying ? 'Pause' : 'Play'" :disabled="!audioReady" @click="togglePlay">
+                        <PlayIcon v-if="audioReady || loadError" :playing="isPlaying" /><i v-else class="pi pi-spin pi-spinner" aria-hidden="true" />
+                    </button>
+                    <button type="button" class="step" aria-label="Next song" :disabled="!set?.next" @click="next"><i class="pi pi-step-forward" aria-hidden="true" /></button>
+                </div>
+                <span class="clock">{{ formatDuration(currentTime) }} of {{ formatDuration(duration) }}</span>
+                <span class="next">{{ set?.next ? `Next: ${set.next.name}` : '' }}</span>
+                <span class="keys">Space plays, arrow keys seek</span>
             </div>
-        </Transition>
+        </section>
 
-        <Dialog v-if="canEdit" v-model:visible="showSaveDialog" modal header="Save channel template" :style="{ width: '24rem' }">
+        <template v-if="canEdit">
+            <Menu v-for="(menu, key) in menus" :key="key" :ref="(el) => { menu.ref.value = el; }" :model="menu.items.value" popup class="mixer-menu">
+                <template #item="{ item, props: itemProps }">
+                    <a v-if="item.template" v-bind="itemProps.action">
+                        <span class="template-name">{{ item.label }}</span>
+                        <i class="pi pi-trash template-del" role="button" :aria-label="`Delete template ${item.label}`" @click.stop.prevent="deleteTemplate(item.template)" />
+                    </a>
+                    <a v-else v-bind="itemProps.action">
+                        <span v-if="item.icon" :class="item.icon" v-bind="itemProps.icon" />
+                        <span v-bind="itemProps.label">{{ item.label }}</span>
+                    </a>
+                </template>
+            </Menu>
+            <RenameTrackDialog v-model:target="renameTarget" @renamed="onRenamed" />
+        </template>
+
+        <Dialog v-if="canEdit" v-model:visible="showSaveDialog" modal header="Save channel template" :style="{ width: '24rem', maxWidth: '92vw' }">
             <div class="save-dialog">
                 <label for="tpl-name">Template name</label>
                 <InputText id="tpl-name" v-model="newTemplateName" autofocus @keyup.enter="saveTemplate" />
-                <p class="save-dialog-hint">Saves the current channel names as a reusable, ordered template you can apply to other tracks.</p>
+                <p class="save-dialog-hint">Saves the current channel names as a reusable, ordered template you can apply to other songs.</p>
             </div>
             <template #footer>
                 <Button label="Cancel" text @click="showSaveDialog = false" />
@@ -1440,9 +564,9 @@ onBeforeUnmount(() => {
             </template>
         </Dialog>
 
-        <Dialog v-if="canEdit" v-model:visible="showCopyMixDialog" modal header="Copy mix from another track" :style="{ width: '26rem' }">
+        <Dialog v-if="canEdit" v-model:visible="showCopyMixDialog" modal header="Copy mix from another song" :style="{ width: '26rem', maxWidth: '92vw' }">
             <div class="copy-mix-dialog">
-                <p class="copy-mix-hint">Choose a track whose saved default mix you'd like to load onto these faders.</p>
+                <p class="copy-mix-hint">Choose a song whose saved default mix you'd like to load onto these faders.</p>
                 <div class="copy-mix-list">
                     <label v-for="src in mixSourceList" :key="src.id" class="copy-mix-row">
                         <input type="radio" :value="src.id" v-model="selectedCopyMixId" />
@@ -1461,18 +585,18 @@ onBeforeUnmount(() => {
             v-model:visible="showEventApplyDialog"
             modal
             :header="eventApplyKind === 'labels' ? 'Apply channel names to event' : 'Apply mix to event'"
-            :style="{ width: '26rem' }"
+            :style="{ width: '26rem', maxWidth: '92vw' }"
         >
             <div class="copy-mix-dialog">
                 <p class="copy-mix-hint">
                     {{ eventApplyKind === 'labels' ? 'Copy these channel names' : 'Save the current faders as the default mix' }}
-                    to {{ eventSiblings.matching }} other {{ eventSiblings.matching === 1 ? 'track' : 'tracks' }}
+                    to {{ eventSiblings.matching }} other {{ eventSiblings.matching === 1 ? 'song' : 'songs' }}
                     in <strong>{{ eventSiblings.name }}</strong>.
                     {{ eventApplyKind === 'labels' ? 'Their current channel names' : 'Any default mix already saved on them' }}
                     will be replaced.
                 </p>
                 <p v-if="eventSiblings.skipped" class="copy-mix-hint">
-                    {{ eventSiblings.skipped }} {{ eventSiblings.skipped === 1 ? 'track has' : 'tracks have' }}
+                    {{ eventSiblings.skipped }} {{ eventSiblings.skipped === 1 ? 'song has' : 'songs have' }}
                     a different number of channels and will be left alone.
                 </p>
                 <Message v-if="eventApplyError" severity="error" :closable="false">{{ eventApplyError }}</Message>
@@ -1483,10 +607,10 @@ onBeforeUnmount(() => {
             </template>
         </Dialog>
 
-        <Dialog v-if="canEdit" v-model:visible="showShareDialog" modal header="Share this track" :style="{ width: '26rem' }">
+        <Dialog v-if="canEdit" v-model:visible="showShareDialog" modal header="Share this song" :style="{ width: '26rem', maxWidth: '92vw' }">
             <div class="share-dialog">
                 <template v-if="shareUrl">
-                    <p class="share-dialog-hint">Anyone with this link can play the track — no account needed.</p>
+                    <p class="share-dialog-hint">Anyone with this link can play the song. No account needed.</p>
                     <div class="share-link-row">
                         <InputText :model-value="shareUrl" readonly class="share-link" @focus="$event.target.select()" />
                         <Button :icon="copied ? 'pi pi-check' : 'pi pi-copy'" :label="copied ? 'Copied' : 'Copy'" @click="copyShareUrl" />
@@ -1495,7 +619,7 @@ onBeforeUnmount(() => {
                         <i class="pi pi-external-link" /> Open public page
                     </a>
                 </template>
-                <p v-else class="share-dialog-hint">Create a public link to let anyone play this track without signing in.</p>
+                <p v-else class="share-dialog-hint">Create a public link to let anyone play this song without signing in.</p>
             </div>
             <template #footer>
                 <Button v-if="shareUrl" label="Stop sharing" severity="danger" text :loading="shareBusy" @click="disableShare" />
@@ -1506,68 +630,67 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-.header-row { display: flex; align-items: center; gap: 1rem; }
-.page-title { font-size: 1.25rem; font-weight: 600; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.title-field { position: relative; flex: 1; min-width: 0; max-width: 32rem; }
-.page-title-input {
-    width: 100%;
-    font-size: 1.25rem;
-    font-weight: 600;
-    color: var(--p-text-color);
-    background: transparent;
-    border: 1px solid transparent;
-    border-radius: 6px;
-    padding: 0.25rem 0.5rem;
-    transition: border-color 0.15s, box-shadow 0.15s, background 0.15s;
-}
-.page-title-input:hover { border-color: var(--p-content-border-color); }
-.page-title-input:focus {
-    outline: none;
-    background: var(--p-content-background);
-    border-color: var(--p-primary-color);
-    box-shadow: 0 0 0 2px color-mix(in srgb, var(--p-primary-color) 25%, transparent);
-}
-.stack { display: flex; flex-direction: column; gap: 1.5rem; }
+.wrap { box-sizing: border-box; width: 100%; max-width: 80rem; margin: 0 auto; padding: 0 32px; }
+h1 { margin: 0; }
 
-.waveform-wrap { position: relative; }
-.waveform { width: 100%; transition: opacity 0.2s; }
-.waveform.is-loading { opacity: 0.25; }
-.waveform-loading {
-    position: absolute; inset: 0;
-    display: flex; align-items: center; justify-content: center; gap: 0.5rem;
-    font-size: 0.875rem; font-weight: 500; color: var(--p-text-color);
-    background: color-mix(in srgb, var(--p-content-background) 55%, transparent);
-    border-radius: 6px;
-    pointer-events: none;
-}
-.waveform-loading .pi-spinner { font-size: 1.1rem; }
+/* Shared songs: the same dark heading as the shared show page. */
+.lead { background: var(--night); color: #fff; padding: 26px 0; }
+.lead .wrap { display: flex; flex-direction: column; align-items: flex-start; gap: 6px; }
+.lead p { margin: 0; }
+.up { display: inline-flex; align-items: center; gap: 8px; min-height: 44px; margin: -12px 0 0; color: #c4d2cd; font-size: 15px; }
+.up:hover { color: #fff; }
+.band { font-size: 16px; font-weight: 600; color: #34d399; }
+.lead h1 { font-size: 44px; line-height: 1.05; letter-spacing: -0.02em; overflow-wrap: anywhere; }
+.where { color: #c4d2cd; }
 
-.controls { display: flex; align-items: center; gap: 0.75rem; margin-top: 1.25rem; flex-wrap: wrap; }
-.time {
-    margin-left: auto;
-    font-variant-numeric: tabular-nums;
-    color: var(--p-text-muted-color);
-    font-size: 0.9375rem;
-    white-space: nowrap;
+.wide { display: flex; flex-direction: column; gap: 16px; padding-bottom: 72px; }
+.wide.wrap { padding-top: 24px; padding-bottom: 96px; }
+.head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px; }
+.title { flex: 1 1 320px; min-width: 0; }
+.title h1 { font-size: 30px; line-height: 1.15; letter-spacing: -0.02em; }
+/* Looks like a heading until you point at it. */
+.title input {
+    box-sizing: border-box; width: 100%; margin: 0 -9px; padding: 2px 8px;
+    border: 1px solid transparent; border-radius: 6px; background: transparent;
+    color: inherit; font: inherit; letter-spacing: inherit; text-overflow: ellipsis;
+}
+.title input:hover { border-color: #cbd5e1; }
+.title input:focus { background: #fff; border-color: var(--p-primary-color); }
+.title p, .facts { margin: 2px 0 0; font-size: 14px; color: #526077; }
+.buttons { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.status { min-width: 52px; font-size: 14px; color: #526077; }
+.waiting { display: flex; align-items: center; gap: 16px; padding: 32px 24px; background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; }
+.waiting p { margin: 0; line-height: 1.5; color: #526077; }
+.waiting strong { color: #1e293b; }
+
+.transport { position: fixed; left: 0; right: 0; bottom: var(--player-height, 0px); z-index: 880; background: var(--night); color: #fff; }
+.transport .wrap { display: flex; align-items: center; gap: 18px; padding: 10px 24px; }
+.steps { display: flex; align-items: center; }
+.steps button { width: 44px; height: 44px; display: grid; place-items: center; padding: 0; border: 0; background: none; color: #fff; cursor: pointer; }
+.steps button:disabled { opacity: 0.4; cursor: default; }
+.steps .play { border-radius: 50%; background: var(--bright); color: var(--on-bright); font-size: 17px; }
+.clock { font-size: 15px; font-variant-numeric: tabular-nums; }
+.next { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.next, .keys { font-size: 14px; color: #a9bab4; }
+
+.icon { flex: none; width: 44px; height: 44px; display: grid; place-items: center; padding: 0; border: 0; background: none; color: #fff; cursor: pointer; }
+.phone-title { flex: 1; min-width: 0; text-align: center; }
+.phone-title h1 { font-family: inherit; font-size: 17px; font-weight: 600; letter-spacing: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.phone-title p { margin: 0; font-size: 13px; color: #a9bab4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+@media (max-width: 640px) {
+    .lead { padding: 18px 0 8px; }
+    .lead .wrap { padding: 0 16px; }
+    .band, .where { font-size: 15px; }
+    .lead h1 { font-size: 30px; }
 }
 
-.processing { display: flex; align-items: center; gap: 1rem; padding: 2rem 0.5rem; color: var(--p-text-muted-color); }
-.processing .pi-spinner { font-size: 1.75rem; }
-.processing-title { margin: 0; font-weight: 600; color: var(--p-text-color); }
-.processing-sub { margin: 0.125rem 0 0; font-size: 0.875rem; }
+/* Popup menus are teleported to <body>; a phone's holds a lot. */
+:global(.mixer-menu) { max-height: 80dvh; overflow-y: auto; max-width: calc(100vw - 16px); }
+.template-name { flex: 1; }
+.template-del { padding: 6px; color: var(--p-text-muted-color); }
+.template-del:hover { color: var(--p-red-600); }
 
-.mixer-header { display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; flex-wrap: wrap; }
-.mixer-title { font-size: 1rem; font-weight: 600; }
-.mixer-actions { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
-.mix-tag { font-weight: 500; }
-.menu-template-row {
-    display: flex; align-items: center; justify-content: space-between; gap: 0.75rem; width: 100%;
-    padding: 0.5rem 0.75rem; cursor: pointer; color: inherit; text-decoration: none;
-}
-.menu-template-row:hover { background: var(--p-content-hover-background, rgba(0,0,0,0.04)); }
-.menu-template-name { flex: 1; }
-.menu-template-del { color: var(--p-text-muted-color); padding: 0.25rem; border-radius: 4px; }
-.menu-template-del:hover { color: var(--p-red-500); }
 .save-dialog { display: flex; flex-direction: column; gap: 0.5rem; }
 .save-dialog label { font-size: 0.875rem; font-weight: 500; }
 .save-dialog .p-inputtext { width: 100%; }
@@ -1576,444 +699,11 @@ onBeforeUnmount(() => {
 .share-dialog-hint { margin: 0; font-size: 0.875rem; color: var(--p-text-muted-color); }
 .share-link-row { display: flex; gap: 0.5rem; }
 .share-link { flex: 1; font-family: var(--p-font-family-mono, monospace); font-size: 0.8125rem; }
-.mixer-status { font-size: 0.8125rem; color: var(--p-text-muted-color); opacity: 0; transition: opacity 0.2s; display: inline-flex; align-items: center; gap: 0.25rem; }
-.mixer-status.visible { opacity: 1; }
-.mixer { display: flex; flex-wrap: wrap; gap: 1rem; padding-top: 0.25rem; }
-.fader { display: flex; flex-direction: column; align-items: center; gap: 0.4rem; width: 5rem; }
-.fader.muted { opacity: 0.65; }
-.fader.silenced { opacity: 0.45; }
-.fader-val {
-    font-size: 0.75rem; font-variant-numeric: tabular-nums; color: var(--p-text-muted-color);
-    height: 1rem; visibility: hidden;
-}
-.fader:hover .fader-val, .fader:focus-within .fader-val { visibility: visible; }
-.fader.muted .fader-val { visibility: visible; color: var(--p-red-500); }
-
-/* Per-channel preamp trim. Sits at the top of the channel strip like the GAIN
-   knob on a hardware mixer. Reads "+0" when unboosted (subtle); turns amber
-   when active to make it obvious a channel is being lifted. */
-.trim {
-    display: inline-grid;
-    grid-template-columns: 1.25rem auto 1.25rem;
-    align-items: stretch;
-    border: 1px solid var(--p-content-border-color);
-    border-radius: 5px;
-    overflow: hidden;
-    background: var(--p-content-background);
-    transition: background 0.12s, border-color 0.12s, box-shadow 0.12s;
-    /* Breathing room before the fader slot below — keep the preamp visually
-       distinct from the fader as on a hardware channel strip. */
-    margin-bottom: 0.5rem;
-}
-.trim.active {
-    background: #fde68a;
-    border-color: #b45309;
-    box-shadow: 0 0 6px rgba(245, 158, 11, 0.45);
-}
-.trim-step {
-    appearance: none;
-    background: transparent;
-    border: 0;
-    color: var(--p-text-color);
-    font-size: 0.8125rem;
-    font-weight: 700;
-    line-height: 1;
-    padding: 0.2rem 0;
-    cursor: pointer;
-    transition: background 0.12s, color 0.12s;
-}
-.trim-step:hover:not(:disabled) {
-    background: color-mix(in srgb, var(--p-primary-color) 18%, transparent);
-    color: var(--p-primary-color);
-}
-.trim-step:disabled {
-    color: var(--p-text-muted-color);
-    opacity: 0.4;
-    cursor: default;
-}
-.trim.active .trim-step { color: #1f2937; }
-.trim.active .trim-step:hover:not(:disabled) {
-    background: rgba(0, 0, 0, 0.08);
-    color: #1f2937;
-}
-.trim-val {
-    font-size: 0.6875rem;
-    font-weight: 700;
-    font-variant-numeric: tabular-nums;
-    color: var(--p-text-muted-color);
-    padding: 0 0.35rem;
-    align-self: center;
-    line-height: 1;
-    user-select: none;
-}
-.trim.active .trim-val { color: #1f2937; }
-
-.fader-stack {
-    display: flex; align-items: stretch; justify-content: center; gap: 12px; height: 160px;
-}
-.meter {
-    width: 6px; position: relative;
-    background: #0b0f17;
-    border: 1px solid color-mix(in srgb, #000 35%, var(--p-content-border-color));
-    border-radius: 3px; overflow: hidden;
-    box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.45), inset 0 -1px 0 rgba(255, 255, 255, 0.04);
-}
-.meter-fill {
-    position: absolute; left: 0; right: 0; bottom: 0;
-    /* Paint the gradient at the full meter height so the colors live at fixed
-       absolute positions (green low, yellow upper, red at the top). The fill's
-       own height clips it from the bottom, so a quiet signal stays green and
-       only loud peaks reach into yellow/red. */
-    background: linear-gradient(to top, #22c55e 0%, #22c55e 65%, #eab308 82%, #ef4444 100%);
-    background-size: 100% 160px;
-    background-position: left bottom;
-    background-repeat: no-repeat;
-    transition: height 60ms linear;
-}
-
-/* Recessed fader slot with tick marks down each side, sized to give the cap
-   room without cropping at the travel ends. */
-.fader-slot {
-    position: relative;
-    width: 38px;
-    display: flex; justify-content: center;
-}
-/* The slot itself — a dark vertical groove behind the slider track. */
-.fader-slot::before {
-    content: '';
-    position: absolute; top: 10px; bottom: 10px;
-    left: 50%; transform: translateX(-50%);
-    width: 6px;
-    background: linear-gradient(to right, #0a0d13 0%, #1a1f2b 50%, #0a0d13 100%);
-    border-radius: 3px;
-    box-shadow:
-        inset 0 1px 2px rgba(0, 0, 0, 0.55),
-        inset 0 -1px 0 rgba(255, 255, 255, 0.06);
-    pointer-events: none;
-    z-index: 0;
-}
-/* Tick marks flanking the slot, evenly spaced over the travel range. */
-.fader-slot::after {
-    content: '';
-    position: absolute; top: 10px; bottom: 10px;
-    left: 0; right: 0;
-    background-image:
-        repeating-linear-gradient(
-            to bottom,
-            var(--p-text-muted-color) 0 1px,
-            transparent 1px calc((100% - 1px) / 10)
-        ),
-        repeating-linear-gradient(
-            to bottom,
-            var(--p-text-muted-color) 0 1px,
-            transparent 1px calc((100% - 1px) / 10)
-        );
-    background-position: left center, right center;
-    background-size: 6px 100%, 6px 100%;
-    background-repeat: no-repeat;
-    opacity: 0.45;
-    pointer-events: none;
-    z-index: 0;
-}
-
-/* Strip PrimeVue's default track look so our groove shows; keep the slider
-   itself functional and clickable across its full width. */
-.fader-slider {
-    height: 100%;
-    position: relative;
-    z-index: 1;
-}
-.fader-slider :deep(.p-slider) {
-    width: 14px !important;
-    background: transparent !important;
-    border: 0 !important;
-    box-shadow: none !important;
-}
-.fader-slider :deep(.p-slider-range) {
-    /* Vertical slider: PrimeVue inline-sets height to value%; we only set the
-       thickness and horizontal centering. width is plain (no !important) so the
-       horizontal-mode inline width can win in the mobile rule. */
-    width: 6px;
-    left: 50%;
-    transform: translateX(-50%);
-    background: linear-gradient(to top,
-        color-mix(in srgb, var(--p-primary-color) 55%, #000),
-        var(--p-primary-color)) !important;
-    border-radius: 3px;
-    box-shadow: 0 0 6px color-mix(in srgb, var(--p-primary-color) 40%, transparent);
-}
-/* The fader cap — rectangular, beveled, with a center indent line. */
-.fader-slider :deep(.p-slider-handle) {
-    width: 30px !important;
-    height: 18px !important;
-    /* No left override: PrimeVue sets `left: 50%` inline on the vertical
-       handle, and `left: <value%>` inline on the horizontal handle. An
-       !important rule here would beat the inline style and freeze the
-       horizontal cap at center. margin-left handles centering for both. */
-    margin-left: -15px !important;
-    border-radius: 3px !important;
-    background: linear-gradient(to bottom,
-        #fafbfc 0%,
-        #e4e7ec 45%,
-        #c5cad2 52%,
-        #e9ecf0 60%,
-        #b8bec7 100%) !important;
-    border: 1px solid #8a93a0 !important;
-    box-shadow:
-        inset 0 1px 0 rgba(255, 255, 255, 0.85),
-        inset 0 -1px 0 rgba(0, 0, 0, 0.18),
-        0 1px 2px rgba(0, 0, 0, 0.35),
-        0 3px 6px rgba(0, 0, 0, 0.2) !important;
-    transition: filter 0.12s, box-shadow 0.12s;
-}
-/* Colored indicator stripe across the cap — the visual "pointer" of the
-   fader's position, like the painted line on a hardware fader. */
-.fader-slider :deep(.p-slider-handle)::before {
-    content: '' !important;
-    position: absolute !important;
-    left: 0 !important;
-    right: 0 !important;
-    width: 100% !important;
-    top: 50% !important;
-    height: 4px !important;
-    background: linear-gradient(to bottom,
-        #b45309 0%,
-        #f59e0b 50%,
-        #fcd34d 100%) !important;
-    transform: translateY(-50%) !important;
-    border-radius: 1px !important;
-    box-shadow:
-        0 0 4px rgba(245, 158, 11, 0.6),
-        inset 0 -1px 0 rgba(0, 0, 0, 0.25) !important;
-    pointer-events: none;
-}
-.fader-slider :deep(.p-slider-handle):hover,
-.fader-slider :deep(.p-slider-handle):focus {
-    filter: brightness(1.12);
-    box-shadow:
-        inset 0 1px 0 rgba(255, 255, 255, 0.22),
-        inset 0 -1px 0 rgba(0, 0, 0, 0.6),
-        0 1px 2px rgba(0, 0, 0, 0.5),
-        0 4px 8px rgba(0, 0, 0, 0.35),
-        0 0 0 2px color-mix(in srgb, var(--p-primary-color) 35%, transparent) !important;
-    outline: none !important;
-}
-.fader.muted .fader-slider :deep(.p-slider-handle) {
-    filter: saturate(0.4) brightness(0.85);
-}
-
-.ms-buttons { display: flex; gap: 0.25rem; }
-.ms-btn {
-    appearance: none; border: 1px solid var(--p-content-border-color); background: transparent;
-    width: 1.625rem; height: 1.625rem; border-radius: 6px; font-size: 0.75rem; font-weight: 700;
-    color: var(--p-text-muted-color); cursor: pointer; padding: 0;
-    transition: background 0.12s, color 0.12s, border-color 0.12s;
-    font-variant-numeric: tabular-nums; line-height: 1;
-}
-.ms-btn:hover { color: var(--p-text-color); border-color: var(--p-primary-300, #a5b4fc); }
-.ms-btn.ms-mute.active {
-    background: var(--p-red-500, #ef4444); border-color: var(--p-red-500, #ef4444); color: white;
-}
-.ms-btn.ms-solo.active {
-    background: var(--p-yellow-500, #eab308); border-color: var(--p-yellow-500, #eab308); color: #1f2937;
-}
-.label-field { position: relative; width: 100%; }
-.fader-label-input {
-    width: 100%;
-    text-align: center;
-    font-size: 0.8125rem;
-    font-weight: 600;
-    color: var(--p-text-color);
-    background: var(--p-content-background);
-    border: 1px solid var(--p-content-border-color);
-    border-radius: 6px;
-    padding: 0.3rem 0.4rem;
-    transition: border-color 0.15s, box-shadow 0.15s;
-}
-.fader-label-input::placeholder { color: var(--p-text-muted-color); font-weight: 500; font-style: italic; }
-.fader-label-input:hover { border-color: var(--p-primary-color); }
-.fader-label-input:focus {
-    outline: none;
-    border-color: var(--p-primary-color);
-    box-shadow: 0 0 0 2px color-mix(in srgb, var(--p-primary-color) 25%, transparent);
-}
-.pan {
-    display: grid; grid-template-columns: auto 1fr auto; align-items: center;
-    gap: 0.25rem; width: 100%; margin-top: 0.125rem; position: relative;
-}
-.pan-end { font-size: 0.625rem; color: var(--p-text-muted-color); font-weight: 600; line-height: 1; }
-.pan-track {
-    position: relative;
-}
-/* Center tick under the slider — purely visual reference for the resting position. */
-.pan-track::before {
-    content: ''; position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%);
-    width: 1px; height: 8px; background: var(--p-text-muted-color); opacity: 0.4; z-index: 0;
-    pointer-events: none;
-}
-.pan-slider { width: 100%; position: relative; z-index: 1; }
-.pan-val {
-    grid-column: 1 / -1; text-align: center; font-size: 0.6875rem;
-    font-variant-numeric: tabular-nums; color: var(--p-text-muted-color);
-    height: 0.875rem; visibility: hidden;
-}
-.fader:hover .pan-val, .fader:focus-within .pan-val { visibility: visible; }
-
-.meta-strip {
-    display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap;
-    font-size: 0.8125rem; color: var(--p-text-muted-color);
-}
-.meta-chip {
-    display: inline-flex; align-items: center; gap: 0.3rem;
-    padding: 0.125rem 0.5rem; border-radius: 999px;
-    background: var(--p-content-background); border: 1px solid var(--p-content-border-color);
-    font-variant-numeric: tabular-nums;
-}
-.meta-chip .pi { font-size: 0.75rem; }
-
-.buffering {
-    font-size: 0.8125rem; color: var(--p-text-muted-color);
-    display: inline-flex; align-items: center; gap: 0.375rem;
-}
-.shortcut-hint {
-    font-size: 0.75rem; color: var(--p-text-muted-color); opacity: 0.75;
-    margin-left: 0.5rem;
-    white-space: nowrap;
-}
-/* Keyboard hints are useless on touch — hide them so the controls row breathes. */
-@media (max-width: 640px) {
-    .shortcut-hint { display: none; }
-    .time { margin-left: 0; }
-    /* Collapse the expand toggle to its chevron so the row stays on one line. */
-    .expand-toggle :deep(.p-button-label) { display: none; }
-    .expand-toggle :deep(.p-button-icon) { margin: 0; }
-    /* Metadata chips (channels/duration/size/mime) are nice-to-have, not
-       essential — drop them on small screens to give the waveform room. */
-    .meta-strip { display: none; }
-
-    /* Horizontal per-channel fader rows. Vertical hardware-mixer faders work
-       well on desktop but crowd the narrow viewport; on mobile each channel
-       becomes a two-row block: a header row with label, value, and M/S, with
-       the full-width volume slider underneath where pan used to live. */
-    .mixer { flex-direction: column; flex-wrap: nowrap; gap: 0.75rem; }
-    .fader.is-horizontal {
-        flex-direction: row;
-        flex-wrap: wrap;
-        align-items: center;
-        gap: 0.5rem 0.625rem;
-        width: 100%;
-        padding-bottom: 0.25rem;
-        border-bottom: 1px solid var(--p-content-border-color);
-    }
-    .fader.is-horizontal:last-child { border-bottom: none; padding-bottom: 0; }
-    .fader.is-horizontal .fader-val {
-        order: 2; margin-left: auto; min-width: 2.75rem; text-align: right; flex-shrink: 0;
-        height: auto; visibility: visible;
-    }
-    /* Slider drops to its own full-width sub-row — where the pan controls used
-       to render — so it has the whole channel width to travel across. */
-    .fader.is-horizontal .fader-stack {
-        order: 10; flex: 0 0 100%; height: auto; gap: 0.5rem; align-items: center;
-    }
-    /* Drop the vertical-only meter; live levels are still visible on the value
-       readout and on the waveform itself. */
-    .fader.is-horizontal .meter { display: none; }
-    .fader.is-horizontal .fader-slot {
-        width: auto; flex: 1; min-width: 0; height: 24px;
-    }
-    /* Horizontal groove + ticks: rotate the vertical slot decoration 90°. */
-    .fader.is-horizontal .fader-slot::before {
-        top: 50%; bottom: auto; left: 10px; right: 10px;
-        width: auto; height: 6px;
-        transform: translateY(-50%);
-        background: linear-gradient(to bottom, #0a0d13 0%, #1a1f2b 50%, #0a0d13 100%);
-    }
-    .fader.is-horizontal .fader-slot::after {
-        top: 0; bottom: 0; left: 10px; right: 10px;
-        background-image:
-            repeating-linear-gradient(
-                to right,
-                var(--p-text-muted-color) 0 1px,
-                transparent 1px calc((100% - 1px) / 10)
-            ),
-            repeating-linear-gradient(
-                to right,
-                var(--p-text-muted-color) 0 1px,
-                transparent 1px calc((100% - 1px) / 10)
-            );
-        background-position: center top, center bottom;
-        background-size: 100% 6px, 100% 6px;
-    }
-    .fader.is-horizontal .fader-slider { width: 100%; height: 100%; }
-    /* Reset the vertical base rule's `width: 14px` — for horizontal the slider
-       container must span the row so PrimeVue's inline `width: <value%>` on the
-       range fill is proportional to the slot, not a 14px stub. */
-    .fader.is-horizontal .fader-slider :deep(.p-slider) {
-        height: 14px !important; width: 100% !important;
-        min-width: 0 !important;
-    }
-    /* Hide the colored range fill on horizontal — the cap on its slot already
-       communicates position, and the fill kept misaligning with the cap. */
-    .fader.is-horizontal .fader-slider :deep(.p-slider-range) {
-        display: none !important;
-    }
-    /* Cap rotated 90° for horizontal travel — same look, sliding sideways.
-       margin-left centers the cap on PrimeVue's inline `left: <value%>`. */
-    .fader.is-horizontal .fader-slider :deep(.p-slider-handle) {
-        width: 18px !important; height: 30px !important;
-        margin-left: -9px !important; margin-top: -15px !important;
-        background: linear-gradient(to right,
-            #fafbfc 0%,
-            #e4e7ec 45%,
-            #c5cad2 52%,
-            #e9ecf0 60%,
-            #b8bec7 100%) !important;
-    }
-    .fader.is-horizontal .fader-slider :deep(.p-slider-handle)::before {
-        left: 50% !important; right: auto !important;
-        top: 0 !important; bottom: 0 !important;
-        width: 4px !important; height: auto !important;
-        transform: translateX(-50%) !important;
-        background: linear-gradient(to right,
-            #b45309 0%,
-            #f59e0b 50%,
-            #fcd34d 100%) !important;
-    }
-    .fader.is-horizontal .ms-buttons { order: 3; flex-shrink: 0; }
-    .fader.is-horizontal .label-field { order: 1; flex: 1; min-width: 0; }
-    .fader.is-horizontal .fader-label { order: 1; flex: 1; min-width: 0; }
-    /* Pan is rarely needed on a phone and crowds the row — drop it entirely.
-       Saved values are preserved server-side and reappear on a wider screen. */
-    .fader.is-horizontal .pan { display: none; }
-    /* Same for the preamp trim — desktop-only control. */
-    .fader.is-horizontal .trim { display: none; }
-    /* Automix is a desktop-only convenience too. Mobile users can still tweak
-       individual faders, but the auto-balance pass needs the desktop layout. */
-    .automix-btn { display: none; }
-}
-
-.mini-transport {
-    position: fixed; left: 50%; bottom: 1rem; transform: translateX(-50%);
-    display: flex; align-items: center; gap: 0.75rem;
-    padding: 0.5rem 0.875rem;
-    background: var(--p-content-background); border: 1px solid var(--p-content-border-color);
-    border-radius: 999px; box-shadow: 0 8px 24px rgba(0,0,0,0.18);
-    z-index: 50; max-width: calc(100vw - 2rem);
-}
-.mini-time { font-size: 0.875rem; font-variant-numeric: tabular-nums; color: var(--p-text-color); }
-.mini-title {
-    font-size: 0.8125rem; color: var(--p-text-muted-color);
-    max-width: 14rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.mini-fade-enter-active, .mini-fade-leave-active { transition: opacity 0.15s, transform 0.15s; }
-.mini-fade-enter-from, .mini-fade-leave-to { opacity: 0; transform: translate(-50%, 0.5rem); }
-
 .share-open-link {
     display: inline-flex; align-items: center; gap: 0.375rem;
     font-size: 0.8125rem; color: var(--p-primary-color); text-decoration: none;
 }
 .share-open-link:hover { text-decoration: underline; }
-
 .copy-mix-dialog { display: flex; flex-direction: column; gap: 0.75rem; }
 .copy-mix-hint { margin: 0; font-size: 0.875rem; color: var(--p-text-muted-color); }
 .copy-mix-list { display: flex; flex-direction: column; gap: 0.25rem; max-height: 18rem; overflow: auto; }

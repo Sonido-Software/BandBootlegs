@@ -19,11 +19,21 @@ class Track extends Model
     {
         // Drop pivot rows so a deleted track leaves no orphan collection entries.
         static::deleting(fn (Track $track) => $track->collections()->detach());
+
+        // A song joining an event goes to the end of its set. Bulk query
+        // updates skip this, so anything that sets event_id saves the model.
+        static::saving(function (Track $track) {
+            if ($track->isDirty('event_id')) {
+                $track->position = $track->event_id === null
+                    ? null
+                    : 1 + (int) static::where('event_id', $track->event_id)->max('position');
+            }
+        });
     }
 
     /**
-     * Every bucket object this track owns: each channel's Opus and peaks, plus
-     * a legacy source WAV and its sibling peaks JSON if one is still around.
+     * Every bucket object this track owns: each channel's Opus and peaks, its
+     * stereo version, plus a legacy source WAV and its sibling peaks JSON if one is still around.
      *
      * @return list<string>
      */
@@ -38,6 +48,8 @@ class Track extends Model
             $keys[] = $channel->peaks_s3_key;
         }
 
+        $keys[] = $this->mix_key;
+
         return array_values(array_unique(array_filter($keys)));
     }
 
@@ -45,6 +57,7 @@ class Track extends Model
         'band_id',
         'user_id',
         'event_id',
+        'position',
         's3_key',
         'original_name',
         'mime',
@@ -54,6 +67,8 @@ class Track extends Model
         'sample_rate',
         'channel_labels',
         'default_mix',
+        'mix_key',
+        'mix_peaks',
         'duration_seconds',
         'share_token',
     ];
@@ -61,6 +76,8 @@ class Track extends Model
     protected $casts = [
         'channel_labels' => 'array',
         'default_mix' => 'array',
+        'mix_peaks' => 'array',
+        'position' => 'integer',
         'size' => 'integer',
         'channels_count' => 'integer',
         'sample_rate' => 'integer',
@@ -103,6 +120,7 @@ class Track extends Model
     {
         return $query->select([
             'tracks.id', 'tracks.event_id', 'tracks.original_name', 'tracks.duration_seconds', 'tracks.s3_key', 'tracks.channels_count',
+            'tracks.mix_key', 'tracks.mix_peaks',
         ]);
     }
 }

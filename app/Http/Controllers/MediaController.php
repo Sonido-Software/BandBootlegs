@@ -102,6 +102,7 @@ class MediaController extends Controller
             'kind' => $kind,
             'items' => $items,
             'unfiled' => $unfiled,
+            'unfiledCount' => $this->band($request)->media()->where('kind', $kind)->whereNull('event_id')->count(),
             'sort' => $sort,
             'dir' => $dir,
             'pagination' => $page ? [

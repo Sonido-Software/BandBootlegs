@@ -2,7 +2,7 @@
 
 Band Bootlegs is a Laravel + Inertia + Vue app for uploading, browsing, and sharing
 audio. Multitrack `.wav` files are streamed with a per-channel waveform mixer
-(wavesurfer.js + Web Audio). **Events** group tracks and collect photos/videos
+(Web Audio). **Events** group tracks and collect photos/videos
 from a show, rehearsal, or session, and anything can be shared via an
 unguessable public link.
 
@@ -32,7 +32,8 @@ This project runs under **ddev** (PHP 8.4, Node 24, PostgreSQL 18). Run tooling
 ## Architecture
 
 - **Stack:** Inertia 2 + Vue 3, PrimeVue 4 (Aura theme, dark mode via `.dark`),
-  Ziggy for `route()` in JS, Uppy for uploads, wavesurfer.js for waveforms.
+  Ziggy for `route()` in JS, Uppy for uploads, wavesurfer.js in the split
+  dialogs (the mixer and player draw their own waveforms, `lib/waveform.js`).
 - **Storage:** object storage is the `tracks_disk` filesystem (Cloudflare R2 via
   the `s3` driver in prod; `local` works for dev). `App\Services\TrackStorage`
   and `App\Services\MediaStorage` share the S3 plumbing through the
@@ -55,12 +56,20 @@ This project runs under **ddev** (PHP 8.4, Node 24, PostgreSQL 18). Run tooling
   so never infer a saved row's owner from its key.
 - **Models & relationships:** a `Track` belongs to at most one `Event`
   (`tracks.event_id`, nulled on event delete — events are folders, not playlists).
+  `tracks.position` is its place in the event's set, on every page that lists
+  the event: new songs go last, members reorder with "Edit order".
   `Media` (photos/videos) likewise optionally belongs to an `Event`.
   *Cross-event playlists are a planned separate "tags" relationship — keep it
   distinct from events; it is not built yet.*
 - **Jobs:** `ExtractPeaks` (waveform envelope from a `.wav`) and
   `GenerateThumbnail` (downscaled JPEG for images via GD; videos are skipped —
   poster frames would need ffmpeg).
+- **Set player:** `RenderMix` mixes each song's channels to one stereo file with
+  ffmpeg, from its default mix, and again whenever that mix changes
+  (`tracks:render-mixes` catches up songs without one). `lib/setPlayer.js` plays
+  those files; `PlayerBar` is mounted next to the Inertia page in `app.js`, so
+  music survives page visits. The mixer (`composables/useMixer.js`) plays the
+  channels themselves, and only one of the two plays at a time.
 - **Sharing:** `share_token` on `Track`, `Event`, and `Media` powers public,
   unauthenticated routes. A shared event streams its own tracks/media through
   the event token, so members don't each need their own link.

@@ -30,6 +30,7 @@ class EventPresenter
         return [
             'id' => $event->id,
             'name' => $event->name,
+            'band' => $event->band->name,
             'type' => $event->type,
             'event_date' => $event->event_date?->toDateString(),
             'location' => $event->location,
@@ -63,11 +64,16 @@ class EventPresenter
             'name' => $track->original_name,
             'duration_seconds' => $track->duration_seconds,
             // "Ready" tracks have been transcoded into per-channel mono Opus.
-            // The event listing doesn't preview audio inline (clicking a track
-            // takes you to the player); per-channel URLs live on the player
-            // payload, not here.
+            // Per-channel URLs live on the mixer's payload, not here.
             'ready' => $track->channels()->exists(),
             'show_url' => ($ctx->trackShow)($track),
+            // The stereo version, once RenderMix has made it. Always the app
+            // route, never a presigned URL: a re-render deletes the old object,
+            // and `v` keeps browsers from replaying it from cache.
+            'mix' => $track->mix_key ? [
+                'url' => ($ctx->trackMix)($track).'?v='.substr(pathinfo($track->mix_key, PATHINFO_FILENAME), -10),
+                'peaks' => $track->mix_peaks ?? [],
+            ] : null,
         ];
     }
 

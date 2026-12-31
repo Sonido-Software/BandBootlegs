@@ -6,11 +6,20 @@ use App\Models\Event;
 use App\Models\Track;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Queue;
 use Tests\TestCase;
 
 class DefaultMixTest extends TestCase
 {
     use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        // Saving a mix or a track queues its stereo version (see RenderMixTest).
+        Queue::fake();
+    }
 
     public function test_update_persists_and_trims_default_mix_to_channel_count(): void
     {

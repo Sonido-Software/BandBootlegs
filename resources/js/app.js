@@ -7,9 +7,10 @@ import { resolvePageComponent } from 'laravel-vite-plugin/inertia-helpers';
 import { createApp, h } from 'vue';
 import { ZiggyVue } from '../../vendor/tightenco/ziggy';
 import PrimeVue from 'primevue/config';
-import Aura from '@primeuix/themes/aura';
 import ToastService from 'primevue/toastservice';
 import ConfirmationService from 'primevue/confirmationservice';
+import PlayerBar from './Components/PlayerBar.vue';
+import theme from './lib/theme';
 
 const appName = import.meta.env.VITE_APP_NAME || 'Band Bootlegs';
 
@@ -21,12 +22,13 @@ createInertiaApp({
             import.meta.glob('./Pages/**/*.vue'),
         ),
     setup({ el, App, props, plugin }) {
-        return createApp({ render: () => h(App, props) })
+        // The player bar sits beside the page, so music survives page visits.
+        return createApp({ render: () => [h(App, props), h(PlayerBar)] })
             .use(plugin)
             .use(ZiggyVue)
             .use(PrimeVue, {
                 theme: {
-                    preset: Aura,
+                    preset: theme,
                     options: {
                         darkModeSelector: '.dark',
                     },
@@ -37,6 +39,6 @@ createInertiaApp({
             .mount(el);
     },
     progress: {
-        color: '#6366f1',
+        color: '#10b981',
     },
 });

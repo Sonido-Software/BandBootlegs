@@ -18,7 +18,7 @@ const props = defineProps({
     breadcrumbs: { type: Array, default: () => [] },
     // Which primary section to highlight; derived from the route when omitted.
     section: { type: String, default: null },
-    // Hides the phone tab bar on screens that need the full height (the mixer).
+    // On a phone, gives the page the whole screen (the mixer).
     immersive: { type: Boolean, default: false },
 });
 
@@ -155,6 +155,8 @@ const onCreate = (kind) => {
                 </nav>
 
                 <span class="spacer" />
+                <!-- The page's own button on a phone; wide screens have it in the page. -->
+                <span v-if="$slots['phone-actions']" class="sm-only"><slot name="phone-actions" /></span>
 
                 <Button class="lg-only" icon="pi pi-plus" label="New" aria-haspopup="true" @click="(e) => newPopover.toggle(e)" />
                 <button
@@ -233,6 +235,9 @@ const onCreate = (kind) => {
 <style scoped>
 .app-shell {
     min-height: 100vh;
+    min-height: 100dvh;
+    box-sizing: border-box;
+    padding-bottom: var(--player-height, 0px);
     display: flex;
     flex-direction: column;
 }
@@ -254,14 +259,14 @@ const onCreate = (kind) => {
 :global(.dark) .brand-logo { content: url('/images/logo-dark.png'); }
 .primary-nav { display: flex; gap: 0.25rem; margin-left: 1rem; }
 .nav-link {
-    padding: 0.45rem 0.8rem;
-    border-radius: 6px;
+    padding: 12px;
+    font-size: 15px;
     text-decoration: none;
     color: var(--p-text-muted-color);
     font-weight: 500;
 }
-.nav-link:hover { color: var(--p-text-color); background: var(--p-content-hover-background); }
-.nav-link.on { color: var(--p-primary-color); }
+.nav-link:hover { color: var(--p-text-color); }
+.nav-link.on { color: var(--p-primary-color); box-shadow: inset 0 -2px 0 var(--p-primary-color); }
 .spacer { flex: 1; }
 .band-slash { color: var(--p-content-border-color); font-size: 1.5rem; font-weight: 300; margin: 0 -0.25rem; }
 .band-button {
@@ -339,10 +344,12 @@ const onCreate = (kind) => {
     bottom: 0;
     z-index: 900;
     grid-template-columns: repeat(5, 1fr);
-    align-items: end;
+    align-items: center;
+    box-sizing: border-box;
+    height: var(--tabbar-height);
     background: var(--p-content-background);
     border-top: 1px solid var(--p-content-border-color);
-    padding: 0.35rem 0.25rem calc(0.35rem + env(safe-area-inset-bottom, 0px));
+    padding: 0 0.25rem env(safe-area-inset-bottom, 0px);
 }
 .tab {
     display: flex;
@@ -353,7 +360,7 @@ const onCreate = (kind) => {
     border: 0;
     padding: 0.2rem 0;
     font: inherit;
-    font-size: 0.68rem;
+    font-size: 12px;
     font-weight: 600;
     color: var(--p-text-muted-color);
     text-decoration: none;
@@ -362,26 +369,27 @@ const onCreate = (kind) => {
 .tab i { font-size: 1.15rem; }
 .tab.on { color: var(--p-primary-color); }
 .plus {
-    width: 2.75rem;
-    height: 2.75rem;
-    margin-top: -1rem;
+    width: 48px;
+    height: 48px;
     border-radius: 50%;
     display: grid;
     place-items: center;
     background: var(--p-primary-color);
     color: var(--p-primary-contrast-color);
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
 }
 
 @media (max-width: 640px) {
     .lg-only { display: none !important; }
     .sm-only { display: flex; }
     .tabbar.sm-only { display: grid; }
-    .topbar-inner { padding: 0.5rem 1rem; gap: 0.75rem; min-height: 3rem; }
+    .topbar-inner { padding: 4px 4px 4px 1rem; gap: 0.75rem; min-height: 52px; box-sizing: border-box; }
+    .back { min-height: 44px; }
     .brand-logo { height: 1.75rem; }
     .page-header { padding: 1rem 0; }
-    .page-main { padding: 1.25rem 0 calc(5rem + env(safe-area-inset-bottom, 0px)); }
-    .immersive .page-main { padding-bottom: 1.25rem; }
+    .page-main { padding: 1.25rem 0 calc(1.25rem + var(--tabbar-height)); }
+    /* The mixer brings its own top bar and fills the screen. */
+    .immersive .topbar { display: none; }
+    .immersive .page-main, .immersive .page-main .container { flex: 1; display: flex; flex-direction: column; box-sizing: border-box; width: 100%; padding: 0; }
     .container { padding: 0 1rem; }
 }
 :global(.new-sheet.p-drawer-bottom) { height: auto !important; border-radius: 16px 16px 0 0; padding-bottom: env(safe-area-inset-bottom, 0px); }
