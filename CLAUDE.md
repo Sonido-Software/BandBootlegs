@@ -70,6 +70,11 @@ This project runs under **ddev** (PHP 8.4, Node 24, PostgreSQL 18). Run tooling
   those files; `PlayerBar` is mounted next to the Inertia page in `app.js`, so
   music survives page visits. The mixer (`composables/useMixer.js`) plays the
   channels themselves, and only one of the two plays at a time.
+- **Playback metrics:** `lib/playbackMetrics.js` follows both players and
+  `lib/playbackReport.js` sends the reports to PostHog, off without
+  `VITE_POSTHOG_KEY`. Never add a title, name or page address to a report (share
+  links hold their token); a new property goes in the `ALLOWED` list and in
+  `docs/playback-metrics.md`.
 - **Sharing:** `share_token` on `Track`, `Event`, and `Media` powers public,
   unauthenticated routes. A shared event streams its own tracks/media through
   the event token, so members don't each need their own link.

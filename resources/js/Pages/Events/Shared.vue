@@ -27,7 +27,7 @@ const canUpload = computed(() => !!props.event.media_upload_routes);
 
 const { songs, playingId, playAll, tap } = useSetPlayback(
     `shared-${props.event.id}`,
-    () => ({ artist: props.event.band, tracks: props.event.tracks }),
+    () => ({ event: props.event.id, artist: props.event.band, tracks: props.event.tracks }),
 );
 
 const { uploads, onPicked } = useEventMediaUpload(props.event.media_upload_routes);

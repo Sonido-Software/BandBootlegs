@@ -1,5 +1,7 @@
 import { computed, onBeforeUnmount, ref } from 'vue';
 import { MultitrackPlayer, isMultitrackDecodeSupported } from '@/lib/multitrackPlayer.js';
+import { createPlaybackMetrics, errorKind } from '@/lib/playbackMetrics.js';
+import { sendReport } from '@/lib/playbackReport.js';
 
 export const BOOST_MAX = 20; // dB
 
@@ -16,7 +18,7 @@ export const channelLabel = (i, total) => {
  *
  * @param {() => object} track  the page's track prop
  */
-export function useMixer(track) {
+export function useMixer(track, { send = sendReport } = {}) {
     const isPlaying = ref(false);
     const audioReady = ref(false); // enough is buffered to play
     const currentTime = ref(0);
@@ -80,6 +82,22 @@ export function useMixer(track) {
     const MAX_RATE_NUDGE = 0.06; // cap the slew at ±6% so the time-stretch stays subtle
 
     const channelCount = () => track().channels_count ?? 0;
+
+    let engine = null; // 'decoded' (the normal path) or 'elements' (the fallback)
+    let fallbackReason = null;
+    let pausedByUs = false; // so a call or another app taking over stands out
+    const metrics = createPlaybackMetrics({
+        player: 'mixer',
+        send,
+        about: () => ({
+            song_id: track().id,
+            show_id: track().event_id,
+            song_seconds: track().duration_seconds,
+            channels: channelCount(),
+            engine,
+            fallback_reason: fallbackReason,
+        }),
+    });
 
     // Peaks envelope per channel, fetched from object storage.
     const peaksChannels = ref(null);
@@ -279,6 +297,7 @@ export function useMixer(track) {
     // The playhead and the meters move every frame, and only while playing.
     const tick = () => {
         currentTime.value = media.currentTime;
+        metrics.time(media.currentTime);
         readMeters();
         frameId = requestAnimationFrame(tick);
     };
@@ -351,11 +370,13 @@ export function useMixer(track) {
     const start = async () => {
         if (started) return;
         started = true; // guard the await window against a second trigger
+        metrics.loading();
 
         const channels = channelCount();
         const channelMeta = track().channels ?? [];
         if (channels === 0 || channelMeta.length !== channels) {
             loadError.value = 'No channel streams available for this song.';
+            metrics.fail();
             return;
         }
 
@@ -374,6 +395,7 @@ export function useMixer(track) {
         player = decoded;
         if (!player) createFallbackElements(channelMeta, corsOk);
         media = player ?? audioEls[0];
+        engine = player ? 'decoded' : 'elements';
 
         media.addEventListener('play', () => {
             isPlaying.value = true;
@@ -383,14 +405,32 @@ export function useMixer(track) {
         for (const event of ['pause', 'ended']) {
             media.addEventListener(event, () => { isPlaying.value = false; stopTicking(); });
         }
-        media.addEventListener('timeupdate', () => { currentTime.value = media.currentTime; });
-        media.addEventListener('error', () => { loadError.value = media.error?.message || 'The audio could not be read.'; });
+        media.addEventListener('timeupdate', () => { currentTime.value = media.currentTime; metrics.time(media.currentTime); });
+        media.addEventListener('error', () => {
+            loadError.value = media.error?.message || 'The audio could not be read.';
+            metrics.fail(media.error);
+        });
+        media.addEventListener('playing', metrics.playing);
+        media.addEventListener('waiting', () => metrics.waiting(media.seeking));
+        media.addEventListener('seeking', metrics.seeking);
+        media.addEventListener('pause', () => {
+            if (media.paused && !media.ended) metrics.paused(pausedByUs); // both players also pause at the end
+            pausedByUs = false;
+        });
+        media.addEventListener('ended', () => metrics.end('finished'));
 
         if (player) {
             setupMixer((i) => player.outputs[i], channels, true);
             audioReady.value = true; // load() resolved: the opening is decoded
+            metrics.ready();
+            // A phone call stops the audio clock without a word to the player.
+            audioCtx.addEventListener('statechange', () => {
+                if (media.paused) return;
+                if (audioCtx.state === 'running') metrics.playing();
+                if (audioCtx.state === 'interrupted') metrics.paused(false);
+            });
         } else {
-            media.addEventListener('canplay', () => { audioReady.value = true; });
+            media.addEventListener('canplay', () => { audioReady.value = true; metrics.ready(); });
             setupMixer((i) => audioCtx.createMediaElementSource(audioEls[i]), channels, corsOk);
             bindChannelSync();
         }
@@ -402,7 +442,10 @@ export function useMixer(track) {
     // native 48 kHz so decoded blocks play without per-block resampling.
     const loadDecodedPlayer = async (channelMeta) => {
         const Ctx = window.AudioContext || window.webkitAudioContext;
-        if (!Ctx || !(await isMultitrackDecodeSupported())) return null;
+        if (!Ctx || !(await isMultitrackDecodeSupported())) {
+            fallbackReason = Ctx ? 'unsupported' : 'no_web_audio';
+            return null;
+        }
 
         // iOS treats Web Audio as "ambient" and the ringer switch silences it;
         // claim a playback session like a music app.
@@ -424,6 +467,7 @@ export function useMixer(track) {
             await candidate.load();
         } catch (e) {
             console.warn('Falling back to <audio> playback:', e);
+            fallbackReason = errorKind(e);
             candidate.destroy();
             ctx.close();
             return null;
@@ -523,6 +567,7 @@ export function useMixer(track) {
                 // a nudge can't close this in time.
                 try { el.currentTime = ref; } catch {}
                 if (el.playbackRate !== base) el.playbackRate = base;
+                if (!settling) metrics.count('snaps'); // right after a play or seek it's expected
                 slewing.delete(i);
             } else if (ad > SYNC_START_SECONDS || (slewing.has(i) && ad > SYNC_DONE_SECONDS)) {
                 // Slew back gently: ahead → slow down, behind → speed up. With
@@ -533,6 +578,7 @@ export function useMixer(track) {
                 const k = Math.min(MAX_RATE_NUDGE, ad * 2);
                 const rate = drift > 0 ? base * (1 - k) : base * (1 + k);
                 if (Math.abs(el.playbackRate - rate) > 0.0005) el.playbackRate = rate;
+                if (!slewing.has(i)) metrics.count('nudges');
                 slewing.add(i);
             } else {
                 slewing.delete(i);
@@ -543,13 +589,23 @@ export function useMixer(track) {
         }
     };
 
-    const pause = () => media?.pause();
+    const pause = () => {
+        if (!media || media.paused) return;
+        pausedByUs = true;
+        media.pause();
+    };
+    /** The set player's bar starts: this play is over, not paused. */
+    const yieldTo = () => {
+        metrics.stop();
+        pause();
+    };
     const togglePlay = () => {
         if (!audioReady.value) return;
         if (isPlaying.value) return pause();
         // Both inside the tap: phones refuse sound started any later.
         audioCtx?.resume();
-        media.play()?.catch?.(() => {});
+        metrics.resume(media.ended || media.currentTime === 0);
+        media.play()?.catch?.((e) => { if (e?.name === 'NotAllowedError') metrics.end('blocked'); });
     };
 
     const seek = (seconds) => {
@@ -584,6 +640,7 @@ export function useMixer(track) {
 
     onBeforeUnmount(() => {
         unmounted = true;
+        metrics.dispose();
         cancelAnimationFrame(frameId);
         clearInterval(syncWatchdog);
         player?.destroy();
@@ -601,6 +658,6 @@ export function useMixer(track) {
         // Whole mix
         currentMix, applyMix, automixAvailable, automixApplied, runAutomix, resetAutomix, mixerUnavailable,
         // Playing
-        start, audioReady, loadError, isPlaying, currentTime, duration, togglePlay, pause, seek,
+        start, audioReady, loadError, isPlaying, currentTime, duration, togglePlay, yieldTo, seek,
     };
 }
